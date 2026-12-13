@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Become a Seller — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container" style="max-width:900px">
+  <section class="sell-hero" style="margin-top:20px">
+    <div class="txt">
+      <h2>Sell on NJBids</h2>
+      <p style="font-size:14px;margin-top:0">Reach thousands of local bidders in New Jersey. Apply once, and after we verify your information you can list your products.</p>
+      <ol class="steps-list">
+        <li>Apply with your personal / business details and a photo of your ID.</li>
+        <li>Our team reviews and approves your application.</li>
+        <li>Upload products. Each product gets a unique code — write it on paper and include it in your photos.</li>
+        <li>We review every product. Once approved, it goes live for auction.</li>
+      </ol>
+      <div style="font-size:13px;color:var(--muted)" id="commissionTxt"></div>
+    </div>
+    <div class="art">🏷️<small>Turn your inventory into sales</small></div>
+  </section>
+
+  <section id="sellBox" style="margin-top:20px"></section>
+</main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+App.init();
+const STATES = ["NJ","PA","NY","DE","MD","CT","AL","AK","AZ","AR","CA","CO","DC","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MA","MI","MN","MS","MO","MT","NE","NV","NH","NM","NC","ND","OH","OK","OR","RI","SC","SD","TN","TX","UT","VT","VA","WA","WV","WI","WY"];
+qs("#commissionTxt").textContent = `Seller commission: ${Math.round(SITE.sellerCommission * 100)}% of the final sale price. No listing fees.`;
+const box = qs("#sellBox");
+let idPhoto = null;
+
+function myApp() {
+  const u = Auth.current(); if (!u) return null;
+  return Store.get("applications", []).filter(a => a.email === u.email).sort((a, b) => b.time - a.time)[0] || null;
+}
+
+function render(forceForm) {
+  const u = Auth.current();
+  if (!u) {
+    box.innerHTML = `<div class="card" style="text-align:center"><h2 style="margin-top:0">Create an account to apply</h2>
+      <p>You need an NJBids account before applying to sell.</p>
+      <a class="btn btn-primary" href="signup.html">Create Account</a> <a class="btn btn-outline" href="login.html?next=sell.html">Log In</a></div>`;
+    return;
+  }
+  if (Auth.isSeller()) {
+    box.innerHTML = `<div class="card" style="text-align:center"><div style="font-size:44px">✅</div><h2 style="margin-top:0">You're an approved seller</h2>
+      <a class="btn btn-primary" href="seller.html">Go to Seller Center</a></div>`;
+    return;
+  }
+  const a = myApp();
+  if (a && a.status === "pending" && !forceForm) {
+    box.innerHTML = `<div class="card" style="text-align:center"><div style="font-size:44px">⏳</div><h2 style="margin-top:0">Application under review</h2>
+      <p>We received your application on ${new Date(a.time).toLocaleDateString()}. We'll notify you at <b>${esc(a.email)}</b> once it's reviewed.</p>
+      <p style="font-size:13px;color:var(--muted)">Application #${a.id}</p></div>`;
+    return;
+  }
+  if (a && a.status === "rejected" && !forceForm) {
+    box.innerHTML = `<div class="card" style="text-align:center"><div style="font-size:44px">⚠️</div><h2 style="margin-top:0">Application not approved</h2>
+      <p>Reason: <b>${esc(a.note || "Information could not be verified.")}</b></p>
+      <button class="btn btn-primary" id="reapply">Correct and re-apply</button></div>`;
+    qs("#reapply").onclick = () => render(true);
+    return;
+  }
+  const prev = a || {};
+  const v = k => esc(prev[k] || "");
+  box.innerHTML = `<form class="card" id="appForm" novalidate>
+    <h2 style="margin-top:0">Seller Application</h2>
+    <div class="field"><label>I am selling as *</label>
+      <div style="display:flex;gap:20px"><label class="check"><input type="radio" name="type" value="individual" ${prev.type !== "business" ? "checked" : ""}> Individual</label>
+      <label class="check"><input type="radio" name="type" value="business" ${prev.type === "business" ? "checked" : ""}> Business</label></div></div>
+    <div class="row row-2">
+      <div class="field"><label>Legal First Name *</label><input id="firstName" value="${esc(prev.firstName || u.firstName)}"></div>
+      <div class="field"><label>Legal Last Name *</label><input id="lastName" value="${esc(prev.lastName || u.lastName)}"></div></div>
+    <div class="row row-2 biz">
+      <div class="field"><label>Business Name *</label><input id="bizName" value="${v("bizName")}"></div>
+      <div class="field"><label>EIN (Tax ID) *</label><input id="ein" placeholder="12-3456789" maxlength="10" value="${v("ein")}"></div></div>
+    <div class="row row-2">
+      <div class="field"><label>Mobile Phone *</label><input id="phone" type="tel" placeholder="(555) 555-5555" value="${esc(prev.phone || u.phone)}"></div>
+      <div class="field"><label>Email</label><input value="${esc(u.email)}" readonly></div></div>
+    <div class="field"><label>Street Address *</label><input id="address" value="${esc(prev.address || u.address)}"></div>
+    <div class="row row-3">
+      <div class="field"><label>City *</label><input id="city" value="${esc(prev.city || u.city)}"></div>
+      <div class="field"><label>State *</label><select id="state">${STATES.map(s => `<option ${(prev.state || u.state || "NJ") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+      <div class="field"><label>Zip Code *</label><input id="zip" inputmode="numeric" maxlength="10" value="${esc(prev.zip || u.zip)}"></div></div>
+    <h3 style="font-size:15px;margin:10px 0">Identity verification</h3>
+    <div class="row row-2">
+      <div class="field"><label>ID Type *</label><select id="idType">${["Driver's License", "State ID", "Passport"].map(t => `<option ${prev.idType === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="field"><label>Last 4 digits of ID number *</label><input id="idLast4" maxlength="4" value="${v("idLast4")}"></div></div>
+    <div class="field"><label>Photo of your ID (front) *</label>
+      <label class="drop" for="idFile"><span id="idLabel">📷 Click to upload a clear photo of your ID</span></label>
+      <input type="file" id="idFile" accept="image/*" hidden>
+      <div id="idPrev" style="margin-top:8px"></div></div>
+    <h3 style="font-size:15px;margin:10px 0">What will you sell?</h3>
+    <div class="cats" style="margin-bottom:12px">${CATEGORIES.map(c => `<label class="cat"><input type="checkbox" data-cat="${c.id}" ${(prev.categories || []).includes(c.id) ? "checked" : ""}> ${c.icon} ${c.name}</label>`).join("")}</div>
+    <div class="row row-2">
+      <div class="field"><label>Items per month (estimate) *</label><select id="volume">${["1–10", "11–50", "51–200", "200+"].map(t => `<option ${prev.volume === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="field"><label>Drop-off / pickup location *</label><select id="location">${LOCATIONS.map(l => `<option value="${l.id}" ${(prev.location || App.location()) === l.id ? "selected" : ""}>${l.label}</option>`).join("")}</select></div></div>
+    <div class="field"><label>Where do your products come from? *</label><textarea id="source" placeholder="ex. My own household items, store overstock, liquidation pallets...">${v("source")}</textarea></div>
+    <label class="check" style="margin:8px 0"><input type="checkbox" id="agree"> I confirm all information is true and I agree to the seller terms: ${Math.round(SITE.sellerCommission * 100)}% commission, every product must be in my possession, every product photo must show its verification code, and NJBids must approve each product before it is published. *</label>
+    <div class="err" id="err"></div>
+    <button class="btn btn-primary btn-block btn-lg" style="margin-top:10px">Submit Application</button>
+  </form>`;
+  idPhoto = prev.idPhoto || null;
+  if (idPhoto) qs("#idPrev").innerHTML = `<img src="${idPhoto}" style="max-height:140px;border-radius:8px">`;
+  const toggleBiz = () => qsa(".biz").forEach(e => e.classList.toggle("hidden", qs("[name=type]:checked").value !== "business"));
+  qsa("[name=type]").forEach(r => r.onchange = toggleBiz); toggleBiz();
+  qs("#idFile").onchange = async e => {
+    try { idPhoto = await compressImage(e.target.files[0], 1000); qs("#idPrev").innerHTML = `<img src="${idPhoto}" style="max-height:140px;border-radius:8px">`; qs("#idLabel").textContent = "✔ ID photo added (click to change)"; }
+    catch (er) { toast(er.message, "error"); }
+  };
+  qs("#appForm").onsubmit = submit;
+}
+
+function submit(e) {
+  e.preventDefault();
+  const val = id => qs("#" + id).value.trim();
+  const err = m => { qs("#err").textContent = m; return false; };
+  const type = qs("[name=type]:checked").value;
+  if (!val("firstName") || !val("lastName")) return err("Please enter your legal name.");
+  if (type === "business" && !val("bizName")) return err("Please enter your business name.");
+  if (type === "business" && !/^\d{2}-?\d{7}$/.test(val("ein"))) return err("EIN must look like 12-3456789.");
+  if (val("phone").replace(/\D/g, "").length !== 10) return err("Please enter a valid 10-digit phone number.");
+  if (!val("address") || !val("city")) return err("Please enter your full address.");
+  if (!/^\d{5}(-\d{4})?$/.test(val("zip"))) return err("Please enter a valid zip code.");
+  if (!/^[A-Za-z0-9]{4}$/.test(val("idLast4"))) return err("Enter the last 4 characters of your ID number.");
+  if (!idPhoto) return err("Please upload a photo of your ID.");
+  const cats = qsa("[data-cat]:checked").map(c => c.dataset.cat);
+  if (!cats.length) return err("Select at least one category you will sell.");
+  if (val("source").length < 10) return err("Tell us a bit more about where your products come from.");
+  if (!qs("#agree").checked) return err("You must confirm and agree to the seller terms.");
+  const u = Auth.current();
+  const apps = Store.get("applications", []);
+  const app = {
+    id: "A" + Date.now().toString().slice(-7), email: u.email, type, firstName: val("firstName"), lastName: val("lastName"),
+    bizName: type === "business" ? val("bizName") : "", ein: type === "business" ? val("ein") : "",
+    phone: val("phone"), address: val("address"), city: val("city"), state: val("state"), zip: val("zip"),
+    idType: val("idType"), idLast4: val("idLast4"), idPhoto, categories: cats, volume: val("volume"), location: val("location"),
+    source: val("source"), status: "pending", time: Date.now()
+  };
+  apps.push(app);
+  if (!saveStore("applications", apps)) return;
+  toast("Application submitted!"); render();
+}
+render();
+</script>
+</body>
+</html>

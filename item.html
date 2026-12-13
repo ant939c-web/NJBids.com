@@ -31,13 +31,15 @@ function render() {
   const leading = u && it.leader === u.email;
   const outbid = u && it.leader === "other" && (it.history || []).some(h => h.who === "you");
   const total = it.bid * (1 + SITE.buyerPremium) + SITE.lotFee;
-  const angles = [it.icon, "📦", "🏷️", "🔍"];
+  const hasPh = it.photos && it.photos.length;
+  const angles = hasPh ? it.photos : [it.icon, "📦", "🏷️", "🔍"];
+  const show = a => hasPh ? `<img src="${a}" alt="" style="width:100%;height:100%;object-fit:cover">` : a;
   root.innerHTML = `
   <div class="crumbs"><a href="index.html">Home</a> › <a href="search.html?loc=${loc.id}">${loc.label}</a> › <a href="search.html?loc=${loc.id}&cat=${cat.id}">${cat.name}</a></div>
   <div class="item-layout">
     <div class="gallery">
-      <div class="main" id="mainImg" style="background:${cat.bg}">${it.icon}</div>
-      <div class="thumbs">${angles.map((a, i) => `<div style="background:${cat.bg}" class="${i ? "" : "active"}" data-img="${a}">${a}</div>`).join("")}</div>
+      <div class="main" id="mainImg" style="background:${cat.bg};overflow:hidden">${show(angles[0])}</div>
+      <div class="thumbs">${angles.map((a, i) => `<div style="background:${cat.bg};overflow:hidden" class="${i ? "" : "active"}" data-img="${i}">${show(a)}</div>`).join("")}</div>
     </div>
     <div class="item-info">
       <h1>${esc(it.title)}</h1>
@@ -45,6 +47,7 @@ function render() {
         <span class="cond ${condClass(it.condition)}">${it.condition}</span>
         <span class="stars">${"★".repeat(Math.round(it.rating))}${"☆".repeat(5 - Math.round(it.rating))}</span>
         <span style="color:var(--muted)">Lot #${it.id}</span>
+        ${it.seller ? `<span style="color:var(--muted)">· Sold by <b>${esc(it.seller)}</b> ✔</span>` : ""}
       </div>
       <div class="card bid-box">
         ${leading ? `<div class="notice" style="background:#e8f5ec;border-color:#9fd3af;color:#1d7a3b;margin-bottom:10px">✔ You're the highest bidder${it.max ? ` (your max: ${fmt(it.max)})` : ""}</div>` : ""}
@@ -98,7 +101,7 @@ function render() {
   <div class="grid">${ITEMS.filter(i => i.category === it.category && i.id !== it.id && i.endsAt > Date.now()).slice(0, 5).map(itemCard).join("")}</div>`;
 
   qsa("[data-img]").forEach(t => t.onclick = () => {
-    qs("#mainImg").textContent = t.dataset.img;
+    qs("#mainImg").innerHTML = show(angles[+t.dataset.img]);
     qsa("[data-img]").forEach(x => x.classList.toggle("active", x === t));
   });
   qsa("[data-q]").forEach(b => b.onclick = () => qs("#amt").value = b.dataset.q);

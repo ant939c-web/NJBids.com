@@ -73,8 +73,9 @@ button { font-family: inherit; cursor: pointer; }
   max-width: 1280px; margin: 0 auto; padding: 8px 16px;
   display: flex; align-items: center; gap: 24px; min-height: 64px;
 }
-.logo img { height: 46px; width: auto; }
-html[data-theme="dark"] .logo img { filter: brightness(1.8) saturate(.8); }
+.logo { color: #222; display: flex; }
+.logo-svg { height: 48px; width: auto; }
+html[data-theme="dark"] .logo { color: #fff; }
 .search-bar { flex: 1; display: flex; max-width: 780px; }
 .site-header .search-bar input {
   flex: 1; border: 0; background: #ececec; padding: 0 16px; height: 40px; outline: none;
@@ -430,7 +431,7 @@ html[data-theme="dark"] .panel .field label { color: var(--muted); }
   .search-bar { order: 3; flex-basis: 100%; max-width: none; }
   .header-actions { margin-left: auto; gap: 14px; }
   .hide-sm { display: none !important; }
-  .logo img { height: 38px; }
+  .logo-svg { height: 40px; }
   .auth-grid { grid-template-columns: 1fr; margin-top: 30px; }
   .footer-inner { grid-template-columns: 1fr 1fr; }
   .socials { justify-content: flex-start; grid-column: 1 / -1; }
@@ -443,4 +444,39 @@ html[data-theme="dark"] .panel .field label { color: var(--muted); }
   .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
   .step-line { width: 50px; }
   .table .hide-sm { display: none; }
+}
+
+/* ---------- Seller / Admin ---------- */
+.code-box { border: 3px dashed var(--red-dark); border-radius: 12px; padding: 18px; text-align: center; background: #fff8f8; }
+html[data-theme="dark"] .code-box { background: #2a1a1b; }
+.code-box .code { font-family: "Courier New", monospace; font-size: 34px; font-weight: 800; letter-spacing: 3px; color: var(--red-dark); margin: 6px 0; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
+.photo-grid .ph { position: relative; aspect-ratio: 1; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.photo-grid .ph img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+.photo-grid .ph button { position: absolute; top: 4px; right: 4px; border: 0; border-radius: 50%; width: 24px; height: 24px; background: rgba(0,0,0,.65); color: #fff; }
+.drop { border: 2px dashed #bbb; border-radius: 10px; padding: 22px; text-align: center; color: var(--muted); cursor: pointer; display: block; }
+.drop:hover { border-color: var(--red); color: var(--red-dark); }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.tabs a { padding: 8px 14px; border-radius: 20px; background: var(--card); border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: 13.5px; font-weight: 600; }
+.tabs a.active { background: var(--red-dark); color: #fff; border-color: var(--red-dark); }
+.tabs .count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--red); color: #fff; font-size: 11px; text-align: center; }
+.tabs a.active .count { background: #fff; color: var(--red-dark); }
+.review-card { display: grid; grid-template-columns: 300px 1fr; gap: 18px; }
+.kv { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; font-size: 13.5px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-word; }
+.zoom { position: fixed; inset: 0; background: rgba(0,0,0,.9); z-index: 300; display: flex; align-items: center; justify-content: center; cursor: zoom-out; padding: 20px; }
+.zoom img { max-width: 100%; max-height: 100%; }
+.sell-hero { display: grid; grid-template-columns: 1.2fr 1fr; gap: 0; border-radius: var(--radius); overflow: hidden; background: var(--card); border: 1px solid var(--line); }
+.sell-hero .txt { padding: 26px 28px; }
+.sell-hero .txt h2 { margin: 0 0 8px; font-size: 24px; }
+.sell-hero .art { background: var(--red-grad); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; text-align: center; font-size: 60px; }
+.sell-hero .art small { font-size: 14px; }
+.steps-list { list-style: none; padding: 0; margin: 0 0 18px; counter-reset: s; }
+.steps-list li { counter-increment: s; position: relative; padding-left: 32px; margin-bottom: 8px; font-size: 14px; min-height: 22px; }
+.steps-list li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--red-dark); color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+@media (max-width: 760px) {
+  .review-card, .sell-hero { grid-template-columns: 1fr; }
+  .kv { grid-template-columns: 1fr; }
+  .code-box .code { font-size: 24px; }
 }

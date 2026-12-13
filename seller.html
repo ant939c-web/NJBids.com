@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seller Center — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container" style="max-width:1000px">
+  <h1 style="font-size:22px;margin:20px 0 12px">Seller Center</h1>
+  <nav class="tabs" id="tabs"></nav>
+  <section id="view"></section>
+</main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+if (App.requireAuth()) {
+App.init();
+if (!Auth.isSeller()) location.replace("sell.html");
+
+const me = Auth.current();
+const view = qs("#view");
+const STATUS = { pending: '<span class="status pend">Awaiting approval</span>', approved: '<span class="status win">Live</span>', rejected: '<span class="status out">Rejected</span>' };
+const mine = () => Store.get("listings", []).filter(l => l.seller === me.email).sort((a, b) => b.created - a.created);
+const draftKey = "draft_code_" + me.email;
+let photos = [];
+
+function tabs(key) {
+  const l = mine();
+  const n = s => l.filter(x => x.status === s).length;
+  qs("#tabs").innerHTML = [["new", "+ New Product"], ["pending", "Awaiting approval", n("pending")], ["approved", "Live", n("approved")], ["rejected", "Rejected", n("rejected")]]
+    .map(([k, t, c]) => `<a href="#${k}" class="${k === key ? "active" : ""}">${t}${c ? `<span class="count">${c}</span>` : ""}</a>`).join("");
+}
+
+function newView() {
+  let code = Store.get(draftKey, null);
+  if (!code) { code = genCode(); Store.set(draftKey, code); }
+  view.innerHTML = `
+  <div class="card" style="margin-bottom:16px">
+    <div class="row row-2" style="align-items:center">
+      <div class="code-box">
+        <div style="font-size:13px;font-weight:600">YOUR PRODUCT CODE</div>
+        <div class="code" id="code">${code}</div>
+        <button type="button" class="btn btn-outline btn-sm" id="printCode" style="text-transform:none">🖨 Print code</button>
+        <button type="button" class="btn btn-outline btn-sm" id="copyCode" style="text-transform:none">Copy</button>
+      </div>
+      <div>
+        <h3 style="margin-top:0">How to photograph your product</h3>
+        <ol class="steps-list">
+          <li>Write this code clearly on a piece of paper (or print it).</li>
+          <li>Place the paper next to the product so both are visible.</li>
+          <li>Take the <b>first photo</b> with the code readable. Add more photos of the product.</li>
+          <li>Products without the code visible will be rejected.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+  <form class="card" id="pForm" novalidate>
+    <h2 style="margin-top:0;font-size:18px">Product details</h2>
+    <div class="field"><label>Title *</label><input id="title" maxlength="90" placeholder="ex. Samsung 55&quot; 4K Smart TV"></div>
+    <div class="row row-3">
+      <div class="field"><label>Brand</label><input id="brand"></div>
+      <div class="field"><label>Category *</label><select id="category"><option value="">Select…</option>${CATEGORIES.map(c => `<option value="${c.id}">${c.name}</option>`).join("")}</select></div>
+      <div class="field"><label>Condition *</label><select id="condition">${CONDITIONS.map(c => `<option>${c}</option>`).join("")}</select></div></div>
+    <div class="row row-3">
+      <div class="field"><label>Retail price ($) *</label><input id="retail" type="number" min="1" step="1"></div>
+      <div class="field"><label>Starting bid ($) *</label><input id="startBid" type="number" min="1" step="1" value="1"></div>
+      <div class="field"><label>Auction length *</label><select id="days"><option value="1">1 day</option><option value="3" selected>3 days</option><option value="5">5 days</option><option value="7">7 days</option></select></div></div>
+    <div class="field"><label>Pickup location *</label><select id="location">${LOCATIONS.map(l => `<option value="${l.id}" ${l.id === App.location() ? "selected" : ""}>${l.label}</option>`).join("")}</select></div>
+    <div class="field"><label>Description *</label><textarea id="description" placeholder="Condition details, what's included, any defects..."></textarea></div>
+    <div class="field"><label>Photos * (up to 6 — the first one must show the code)</label>
+      <label class="drop" for="files">📷 Click to add photos</label><input type="file" id="files" accept="image/*" multiple hidden>
+      <div class="photo-grid" id="phGrid" style="margin-top:10px"></div></div>
+    <label class="check" style="margin:10px 0"><input type="checkbox" id="confirmCode"> The code <b>${code}</b> is clearly visible in my first photo. *</label>
+    <div class="err" id="err"></div>
+    <button class="btn btn-primary btn-block btn-lg">Submit for approval</button>
+  </form>`;
+  photos = [];
+  drawPhotos();
+  qs("#files").onchange = async e => {
+    for (const f of [...e.target.files]) {
+      if (photos.length >= 6) { toast("Maximum 6 photos", "error"); break; }
+      try { photos.push(await compressImage(f)); } catch (er) { toast(er.message, "error"); }
+    }
+    e.target.value = ""; drawPhotos();
+  };
+  qs("#copyCode").onclick = () => navigator.clipboard.writeText(code).then(() => toast("Code copied"));
+  qs("#printCode").onclick = () => {
+    const w = open("", "_blank");
+    w.document.write(`<html><body style="font-family:Arial;text-align:center;padding:60px"><div style="border:4px dashed #000;padding:40px;display:inline-block">
+      <div style="font-size:20px">NJBids product code</div><div style="font-family:Courier New;font-size:64px;font-weight:bold;letter-spacing:6px">${code}</div>
+      <div style="font-size:16px">${new Date().toLocaleDateString()}</div></div><script>print()<\/script></body></html>`);
+    w.document.close();
+  };
+  qs("#pForm").onsubmit = e => submit(e, code);
+}
+
+function drawPhotos() {
+  qs("#phGrid").innerHTML = photos.map((p, i) => `<div class="ph"><img src="${p}" alt="">${i === 0 ? '<span style="position:absolute;left:4px;bottom:4px;background:var(--red-dark);color:#fff;font-size:10px;padding:2px 6px;border-radius:6px">CODE PHOTO</span>' : ""}<button type="button" data-rm="${i}">×</button></div>`).join("");
+  qsa("[data-rm]").forEach(b => b.onclick = () => { photos.splice(+b.dataset.rm, 1); drawPhotos(); });
+}
+
+function submit(e, code) {
+  e.preventDefault();
+  const v = id => qs("#" + id).value.trim();
+  const err = m => { qs("#err").textContent = m; };
+  if (v("title").length < 5) return err("Please enter a descriptive title.");
+  if (!v("category")) return err("Please select a category.");
+  if (!(+v("retail") > 0)) return err("Enter the retail price.");
+  if (!(+v("startBid") >= 1)) return err("Starting bid must be at least $1.");
+  if (+v("startBid") > +v("retail")) return err("Starting bid can't be higher than the retail price.");
+  if (v("description").length < 15) return err("Please write a longer description.");
+  if (!photos.length) return err("Add at least one photo showing the code.");
+  if (!qs("#confirmCode").checked) return err("Confirm the code is visible in your first photo.");
+  const all = Store.get("listings", []);
+  const id = all.reduce((m, l) => Math.max(m, l.id), 900000) + 1;
+  const sellerName = (Store.get("applications", []).find(a => a.email === me.email && a.status === "approved") || {}).bizName || `${me.firstName} ${me.lastName[0] || ""}.`;
+  all.push({ id, seller: me.email, sellerName, code, title: v("title"), brand: v("brand"), category: v("category"), condition: v("condition"),
+    retail: +v("retail"), startBid: +v("startBid"), days: +v("days"), location: v("location"), description: v("description"),
+    photos, status: "pending", created: Date.now() });
+  if (!saveStore("listings", all)) return;
+  Store.del(draftKey);
+  toast("Submitted! We'll review your product soon.");
+  location.hash = "pending";
+}
+
+function listView(status) {
+  const l = mine().filter(x => x.status === status);
+  if (!l.length) { view.innerHTML = `<div class="panel empty"><p>No products here.</p><a class="btn btn-primary" href="#new">+ New Product</a></div>`; return; }
+  const bids = Bids.all();
+  view.innerHTML = `<div class="panel" style="overflow-x:auto"><table class="table"><thead><tr><th></th><th>Product</th><th>Code</th><th>${status === "approved" ? "Current bid" : "Start bid"}</th><th>Status</th><th></th></tr></thead><tbody>
+    ${l.map(x => {
+      const b = bids[x.id];
+      return `<tr><td><div class="thumb" style="overflow:hidden"><img src="${x.photos[0]}" style="width:100%;height:100%;object-fit:cover"></div></td>
+      <td>${status === "approved" ? `<a href="item.html?id=${x.id}">${esc(x.title)}</a>` : esc(x.title)}<div style="font-size:11px;color:var(--muted)">#${x.id} · ${new Date(x.created).toLocaleDateString()}</div>
+        ${x.status === "rejected" ? `<div style="font-size:12px;color:var(--red)">Reason: ${esc(x.note || "—")}</div>` : ""}</td>
+      <td style="font-family:monospace">${x.code}</td>
+      <td>${status === "approved" ? fmt(b ? b.bid : x.startBid) + ` <span style="font-size:11px;color:var(--muted)">(${b ? b.bids : 0} bids)</span>` : fmt(x.startBid)}</td>
+      <td>${STATUS[x.status]}${status === "approved" ? `<div class="timer" style="font-size:11px" data-ends="${x.endsAt}">${timeLeft(x.endsAt)}</div>` : ""}</td>
+      <td>${status !== "approved" ? `<button class="btn btn-sm btn-outline" data-del="${x.id}" style="text-transform:none">Delete</button>` : ""}</td></tr>`;
+    }).join("")}</tbody></table></div>`;
+  qsa("[data-del]").forEach(b => b.onclick = () => {
+    if (!confirm("Delete this product?")) return;
+    Store.set("listings", Store.get("listings", []).filter(x => x.id !== +b.dataset.del)); route();
+  });
+}
+
+function route() {
+  const key = location.hash.slice(1) || "new";
+  tabs(key);
+  key === "new" ? newView() : listView(key);
+}
+addEventListener("hashchange", route);
+route();
+}
+</script>
+</body>
+</html>

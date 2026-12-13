@@ -24,6 +24,12 @@ y entra a http://localhost:8000
 
 Incluye menú lateral, selector de ubicación, modo claro/oscuro/sistema, botón de ayuda, diseño adaptable a móviles.
 
+## Panel de administración y vendedores
+- **Entrar como administrador:** `admin@njbids.com` / contraseña inicial `NJBids-Admin2026` (se cambia en `assets/js/data.js` → `SITE.adminEmail` / `adminDefaultPassword`). **Cámbiala después de entrar** en *Mi cuenta → Change Password*.
+- `admin.html` (en español): Resumen, Solicitudes de vendedor, Productos por aprobar, Productos publicados, Usuarios (cambiar rol a Vendedor/Administrador), Mensajes y Devoluciones.
+- `sell.html`: cualquier persona con cuenta solicita ser vendedor (datos personales/negocio, dirección, foto de identificación). Tú apruebas o rechazas con motivo.
+- `seller.html`: el vendedor aprobado sube productos. La página genera un **código único** (ej. `NJB-7K4Q-29X`) que debe escribir en un papel y aparecer en la primera foto. Cada producto queda **esperando tu aprobación** antes de publicarse.
+
 ## Personalizar
 Todo se configura en `assets/js/data.js`:
 - `SITE`: nombre, correo, teléfono, comisión del comprador (15%), impuesto NJ, redes sociales.

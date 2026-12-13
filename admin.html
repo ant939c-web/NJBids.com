@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Panel de Administración — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container wide">
+  <h1 style="font-size:22px;margin:20px 0 12px">🛡️ Panel de Administración</h1>
+  <nav class="tabs" id="tabs"></nav>
+  <section id="view"></section>
+</main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+if (App.requireAuth()) {
+App.init();
+if (!Auth.isAdmin()) { document.body.innerHTML = "<h2 style='text-align:center;margin-top:80px'>Acceso denegado</h2>"; throw new Error("not admin"); }
+
+const view = qs("#view");
+const apps = () => Store.get("applications", []);
+const listings = () => Store.get("listings", []);
+const users = () => Auth.users();
+const ROLE = { user: "Comprador", seller: "Vendedor", admin: "Administrador" };
+const date = t => new Date(t).toLocaleString("es-US", { dateStyle: "medium", timeStyle: "short" });
+
+function zoomable() {
+  qsa("[data-zoom]").forEach(img => img.onclick = () => {
+    const z = document.createElement("div"); z.className = "zoom"; z.innerHTML = `<img src="${img.src}">`;
+    z.onclick = () => z.remove(); document.body.appendChild(z);
+  });
+}
+function setApps(a) { Store.set("applications", a); }
+function setListings(l) { saveStore("listings", l); }
+function setUserRole(email, role) { const u = users(); if (u[email]) { u[email].role = role; Store.set("users", u); } }
+
+function tabs(key) {
+  const pa = apps().filter(a => a.status === "pending").length;
+  const pl = listings().filter(l => l.status === "pending").length;
+  const tk = Store.get("tickets", []).filter(t => !t.done).length;
+  const T = [["resumen", "Resumen"], ["solicitudes", "Solicitudes de vendedor", pa], ["productos", "Productos por aprobar", pl],
+    ["publicados", "Productos publicados"], ["usuarios", "Usuarios"], ["mensajes", "Mensajes", tk], ["devoluciones", "Devoluciones"]];
+  qs("#tabs").innerHTML = T.map(([k, t, c]) => `<a href="#${k}" class="${k === key ? "active" : ""}">${t}${c ? `<span class="count">${c}</span>` : ""}</a>`).join("");
+}
+
+/* ---------- Resumen ---------- */
+function resumen() {
+  const u = Object.values(users()), l = listings(), a = apps();
+  const bids = Bids.all();
+  const totalBids = Object.values(bids).reduce((s, b) => s + b.bids, 0);
+  view.innerHTML = `
+  <div class="kpis">
+    <div class="kpi"><small>Usuarios</small><b>${u.length}</b></div>
+    <div class="kpi"><small>Vendedores</small><b>${u.filter(x => x.role === "seller").length}</b></div>
+    <div class="kpi"><small>Solicitudes pendientes</small><b style="color:var(--red)">${a.filter(x => x.status === "pending").length}</b></div>
+    <div class="kpi"><small>Productos por aprobar</small><b style="color:var(--red)">${l.filter(x => x.status === "pending").length}</b></div>
+    <div class="kpi"><small>Productos de vendedores en vivo</small><b>${l.filter(x => x.status === "approved" && x.endsAt > Date.now()).length}</b></div>
+    <div class="kpi"><small>Artículos en catálogo</small><b>${ITEMS.length.toLocaleString()}</b></div>
+    <div class="kpi"><small>Pujas registradas</small><b>${totalBids}</b></div>
+    <div class="kpi"><small>Mensajes sin leer</small><b>${Store.get("tickets", []).filter(t => !t.done).length}</b></div>
+  </div>
+  <div class="panel"><h2>Tu cuenta de administrador</h2><p class="sub" style="margin-top:6px">Correo: <b>${esc(Auth.current().email)}</b>. Si todavía usas la contraseña inicial, cámbiala en <a href="account.html#password">Cambiar contraseña</a>.</p></div>`;
+}
+
+/* ---------- Solicitudes ---------- */
+function solicitudes() {
+  const filter = new URLSearchParams(location.hash.split("?")[1]).get("f") || "pending";
+  const list = apps().filter(a => a.status === filter).sort((a, b) => b.time - a.time);
+  const F = [["pending", "Pendientes"], ["approved", "Aprobadas"], ["rejected", "Rechazadas"]];
+  view.innerHTML = `<div class="tabs">${F.map(([k, t]) => `<a href="#solicitudes?f=${k}" class="${k === filter ? "active" : ""}">${t}</a>`).join("")}</div>` +
+  (list.length ? list.map(a => `
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <h2>${esc(a.firstName)} ${esc(a.lastName)} ${a.type === "business" ? "— " + esc(a.bizName) : ""}</h2>
+      <span style="font-size:12px;color:var(--muted)">Solicitud #${a.id} · ${date(a.time)}</span>
+    </div>
+    <div class="review-card">
+      <div><div style="font-size:12px;margin-bottom:4px;color:var(--muted)">Foto de identificación (clic para ampliar)</div>
+        <img src="${a.idPhoto}" data-zoom style="width:100%;border-radius:8px;cursor:zoom-in;border:1px solid var(--line)"></div>
+      <div>
+        <dl class="kv">
+          <dt>Tipo</dt><dd>${a.type === "business" ? "Negocio" : "Individual"}</dd>
+          ${a.type === "business" ? `<dt>Negocio</dt><dd>${esc(a.bizName)}</dd><dt>EIN</dt><dd>${esc(a.ein)}</dd>` : ""}
+          <dt>Correo (cuenta)</dt><dd>${esc(a.email)}</dd>
+          <dt>Teléfono</dt><dd>${esc(a.phone)}</dd>
+          <dt>Dirección</dt><dd>${esc(a.address)}, ${esc(a.city)}, ${esc(a.state)} ${esc(a.zip)}
+            <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${a.address}, ${a.city}, ${a.state} ${a.zip}`)}" style="font-size:12px">ver en mapa</a></dd>
+          <dt>Identificación</dt><dd>${esc(a.idType)} · termina en <b>${esc(a.idLast4)}</b></dd>
+          <dt>Categorías</dt><dd>${a.categories.map(c => catById(c)?.name).join(", ")}</dd>
+          <dt>Volumen mensual</dt><dd>${esc(a.volume)}</dd>
+          <dt>Ubicación</dt><dd>${locById(a.location)?.label || ""}</dd>
+          <dt>Origen de productos</dt><dd>${esc(a.source)}</dd>
+          ${a.status !== "pending" ? `<dt>Revisado</dt><dd>${date(a.reviewed)}${a.note ? " — " + esc(a.note) : ""}</dd>` : ""}
+        </dl>
+        ${a.status === "pending" ? `
+        <div style="margin-top:14px;padding:12px;border-radius:8px;background:var(--bg)">
+          <b style="font-size:13px">Lista de verificación</b>
+          <label class="check" style="margin-top:6px"><input type="checkbox" class="chk-${a.id}"> El nombre coincide con la identificación</label>
+          <label class="check"><input type="checkbox" class="chk-${a.id}"> La identificación es legible y está vigente</label>
+          <label class="check"><input type="checkbox" class="chk-${a.id}"> La dirección y el teléfono son válidos</label>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:12px">
+          <button class="btn btn-primary" data-approve-app="${a.id}">✔ Aprobar vendedor</button>
+          <button class="btn btn-outline" data-reject-app="${a.id}">✖ Rechazar</button>
+        </div>` : a.status === "approved" ? `<p><span class="status win">Aprobado</span></p>` : `<p><span class="status out">Rechazado</span></p>`}
+      </div>
+    </div>
+  </div>`).join("") : `<div class="panel empty"><p>No hay solicitudes ${F.find(f => f[0] === filter)[1].toLowerCase()}.</p></div>`);
+  zoomable();
+  qsa("[data-approve-app]").forEach(b => b.onclick = () => {
+    const id = b.dataset.approveApp;
+    if (qsa(".chk-" + id).some(c => !c.checked)) return toast("Marca toda la lista de verificación antes de aprobar", "error");
+    const all = apps(); const a = all.find(x => x.id === id);
+    if (!users()[a.email]) return toast("La cuenta de este usuario ya no existe", "error");
+    a.status = "approved"; a.reviewed = Date.now(); setApps(all);
+    if (users()[a.email].role !== "admin") setUserRole(a.email, "seller");
+    toast(`${a.firstName} ahora es vendedor`); route();
+  });
+  qsa("[data-reject-app]").forEach(b => b.onclick = () => {
+    const note = prompt("Motivo del rechazo (el solicitante lo verá):", "La identificación no es legible.");
+    if (note === null) return;
+    const all = apps(); const a = all.find(x => x.id === b.dataset.rejectApp);
+    a.status = "rejected"; a.note = note; a.reviewed = Date.now(); setApps(all);
+    toast("Solicitud rechazada"); route();
+  });
+}
+
+/* ---------- Productos por aprobar ---------- */
+function productos() {
+  const list = listings().filter(l => l.status === "pending").sort((a, b) => a.created - b.created);
+  view.innerHTML = list.length ? list.map(l => `
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <h2>${esc(l.title)}</h2><span style="font-size:12px;color:var(--muted)">#${l.id} · ${date(l.created)} · Vendedor: <b>${esc(l.sellerName)}</b> (${esc(l.seller)})</span>
+    </div>
+    <div class="review-card">
+      <div>
+        <div class="code-box" style="padding:10px;margin-bottom:10px"><div style="font-size:11px">CÓDIGO QUE DEBE VERSE EN LA FOTO</div><div class="code" style="font-size:24px">${l.code}</div></div>
+        <div class="photo-grid">${l.photos.map((p, i) => `<div class="ph"><img src="${p}" data-zoom>${i === 0 ? '<span style="position:absolute;left:4px;bottom:4px;background:var(--red-dark);color:#fff;font-size:10px;padding:2px 6px;border-radius:6px">FOTO CON CÓDIGO</span>' : ""}</div>`).join("")}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px">Haz clic en una foto para ampliarla y leer el código.</div>
+      </div>
+      <div>
+        <dl class="kv">
+          <dt>Marca</dt><dd>${esc(l.brand || "—")}</dd>
+          <dt>Categoría</dt><dd>${catById(l.category)?.name}</dd>
+          <dt>Condición</dt><dd>${esc(l.condition)}</dd>
+          <dt>Precio de venta al público</dt><dd>${fmt(l.retail)}</dd>
+          <dt>Puja inicial</dt><dd>${fmt(l.startBid)}</dd>
+          <dt>Duración</dt><dd>${l.days} día(s)</dd>
+          <dt>Ubicación</dt><dd>${locById(l.location)?.label}</dd>
+          <dt>Descripción</dt><dd>${esc(l.description)}</dd>
+        </dl>
+        <div style="margin-top:14px;padding:12px;border-radius:8px;background:var(--bg)">
+          <b style="font-size:13px">Lista de verificación</b>
+          <label class="check" style="margin-top:6px"><input type="checkbox" class="pchk-${l.id}"> El código <b>${l.code}</b> se ve claramente en la foto</label>
+          <label class="check"><input type="checkbox" class="pchk-${l.id}"> Las fotos corresponden al título y la descripción</label>
+          <label class="check"><input type="checkbox" class="pchk-${l.id}"> El precio y la condición son razonables</label>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:12px">
+          <button class="btn btn-primary" data-approve-l="${l.id}">✔ Aprobar y publicar</button>
+          <button class="btn btn-outline" data-reject-l="${l.id}">✖ Rechazar</button>
+        </div>
+      </div>
+    </div>
+  </div>`).join("") : `<div class="panel empty"><div style="font-size:40px">✅</div><p>No hay productos esperando aprobación.</p></div>`;
+  zoomable();
+  qsa("[data-approve-l]").forEach(b => b.onclick = () => {
+    const id = +b.dataset.approveL;
+    if (qsa(".pchk-" + id).some(c => !c.checked)) return toast("Marca toda la lista de verificación antes de aprobar", "error");
+    const all = listings(); const l = all.find(x => x.id === id);
+    l.status = "approved"; l.approvedAt = Date.now(); l.endsAt = Date.now() + l.days * 86400000; setListings(all);
+    toast("Producto publicado"); route();
+  });
+  qsa("[data-reject-l]").forEach(b => b.onclick = () => {
+    const note = prompt("Motivo del rechazo (el vendedor lo verá):", "El código no se ve en la foto.");
+    if (note === null) return;
+    const all = listings(); const l = all.find(x => x.id === +b.dataset.rejectL);
+    l.status = "rejected"; l.note = note; setListings(all);
+    toast("Producto rechazado"); route();
+  });
+}
+
+/* ---------- Publicados ---------- */
+function publicados() {
+  const list = listings().filter(l => l.status === "approved").sort((a, b) => b.approvedAt - a.approvedAt);
+  const bids = Bids.all();
+  view.innerHTML = list.length ? `<div class="panel" style="overflow-x:auto"><table class="table"><thead><tr><th></th><th>Producto</th><th>Vendedor</th><th>Código</th><th>Puja actual</th><th>Termina</th><th></th></tr></thead><tbody>
+    ${list.map(l => { const b = bids[l.id]; return `<tr><td><div class="thumb" style="overflow:hidden"><img src="${l.photos[0]}" data-zoom style="width:100%;height:100%;object-fit:cover"></div></td>
+      <td><a href="item.html?id=${l.id}">${esc(l.title)}</a></td><td>${esc(l.sellerName)}</td><td style="font-family:monospace">${l.code}</td>
+      <td>${fmt(b ? b.bid : l.startBid)} <span style="font-size:11px;color:var(--muted)">(${b ? b.bids : 0})</span></td>
+      <td><span class="timer" data-ends="${l.endsAt}">${timeLeft(l.endsAt)}</span></td>
+      <td><button class="btn btn-sm btn-outline" data-remove="${l.id}" style="text-transform:none">Retirar</button></td></tr>`; }).join("")}
+    </tbody></table></div>` : `<div class="panel empty"><p>Todavía no hay productos de vendedores publicados.</p></div>`;
+  zoomable();
+  qsa("[data-remove]").forEach(b => b.onclick = () => {
+    const note = prompt("Motivo para retirar el producto:", "Retirado por el administrador.");
+    if (note === null) return;
+    const all = listings(); const l = all.find(x => x.id === +b.dataset.remove); l.status = "rejected"; l.note = note; setListings(all); route();
+  });
+}
+
+/* ---------- Usuarios ---------- */
+function usuarios() {
+  const q = (new URLSearchParams(location.hash.split("?")[1]).get("q") || "").toLowerCase();
+  const me = Auth.current().email;
+  const list = Object.values(users()).filter(u => !q || (u.email + " " + u.firstName + " " + u.lastName).toLowerCase().includes(q)).sort((a, b) => b.created - a.created);
+  view.innerHTML = `<div class="panel">
+    <form id="uSearch" style="display:flex;gap:8px;margin-bottom:12px"><input id="uq" placeholder="Buscar por nombre o correo" value="${esc(q)}"><button class="btn btn-dark">Buscar</button></form>
+    <div style="overflow-x:auto"><table class="table"><thead><tr><th>Nombre</th><th>Correo</th><th class="hide-sm">Teléfono</th><th class="hide-sm">Registrado</th><th>Rol</th><th></th></tr></thead><tbody>
+    ${list.map(u => `<tr><td>${esc(u.firstName)} ${esc(u.lastName)}</td><td>${esc(u.email)}</td><td class="hide-sm">${esc(u.phone || "—")}</td>
+      <td class="hide-sm">${new Date(u.created).toLocaleDateString()}</td>
+      <td><select data-role="${esc(u.email)}" style="height:34px;font-size:13px;width:auto" ${u.email === me ? "disabled" : ""}>
+        ${Object.entries(ROLE).map(([k, t]) => `<option value="${k}" ${(u.role || "user") === k ? "selected" : ""}>${t}</option>`).join("")}</select></td>
+      <td>${u.email === me ? "<i style='font-size:12px'>Tú</i>" : `<button class="btn btn-sm btn-outline" data-deluser="${esc(u.email)}" style="text-transform:none">Eliminar</button>`}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p style="font-size:12px;color:var(--muted)">Cambia el rol a <b>Vendedor</b> para convertir a cualquier usuario en vendedor directamente, sin solicitud.</p></div>`;
+  qs("#uSearch").onsubmit = e => { e.preventDefault(); location.hash = "usuarios?q=" + encodeURIComponent(qs("#uq").value); };
+  qsa("[data-role]").forEach(s => s.onchange = () => {
+    if (s.value === "admin" && !confirm("¿Dar acceso de ADMINISTRADOR a " + s.dataset.role + "? Podrá ver y cambiar todo.")) { route(); return; }
+    setUserRole(s.dataset.role, s.value); toast(`Rol actualizado: ${ROLE[s.value]}`);
+  });
+  qsa("[data-deluser]").forEach(b => b.onclick = () => {
+    if (!confirm("¿Eliminar la cuenta " + b.dataset.deluser + "?")) return;
+    const u = users(); delete u[b.dataset.deluser]; Store.set("users", u); route();
+  });
+}
+
+/* ---------- Mensajes ---------- */
+function mensajes() {
+  const t = Store.get("tickets", []).map((x, i) => ({ ...x, i })).reverse();
+  view.innerHTML = t.length ? t.map(x => `<div class="panel" style="${x.done ? "opacity:.6" : ""}">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px"><b>${esc(x.email)}</b><span style="font-size:12px;color:var(--muted)">${x.topic ? esc(x.topic) + " · " : ""}${date(x.time)}</span></div>
+    <p style="white-space:pre-wrap;font-size:14px">${esc(x.msg)}</p>
+    <a class="btn btn-sm btn-outline" href="mailto:${esc(x.email)}?subject=${encodeURIComponent("Re: tu mensaje a " + SITE.name)}" style="text-transform:none">Responder por correo</a>
+    ${x.done ? "" : `<button class="btn btn-sm btn-dark" data-done="${x.i}">Marcar como resuelto</button>`}</div>`).join("")
+    : `<div class="panel empty"><p>No hay mensajes.</p></div>`;
+  qsa("[data-done]").forEach(b => b.onclick = () => { const all = Store.get("tickets", []); all[+b.dataset.done].done = true; Store.set("tickets", all); route(); });
+}
+
+/* ---------- Devoluciones ---------- */
+function devoluciones() {
+  const r = Store.get("returns", []);
+  view.innerHTML = r.length ? `<div class="panel"><table class="table"><thead><tr><th>Artículo</th><th>Motivo</th><th>Detalles</th><th>Fecha</th></tr></thead><tbody>
+    ${r.map(x => `<tr><td><a href="item.html?id=${x.id}">#${x.id}</a></td><td>${esc(x.reason)}</td><td>${esc(x.note || "")}</td><td>${date(x.time)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="panel empty"><p>No hay solicitudes de devolución.</p></div>`;
+}
+
+const VIEWS = { resumen, solicitudes, productos, publicados, usuarios, mensajes, devoluciones };
+function route() {
+  const key = location.hash.slice(1).split("?")[0] || "resumen";
+  tabs(key); (VIEWS[key] || resumen)(); scrollTo({ top: 0 });
+}
+addEventListener("hashchange", route);
+route();
+}
+</script>
+</body>
+</html>

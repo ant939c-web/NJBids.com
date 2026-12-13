@@ -8,6 +8,8 @@ const SITE = {
   domain: "njbids.com",
   email: "support@njbids.com",
   phone: "(856) 555-0100",
+  adminEmail: "admin@njbids.com",          // owner login
+  adminDefaultPassword: "NJBids-Admin2026", // change after first login!
   buyerPremium: 0.15,     // 15% buyer premium
   salesTax: 0.06625,      // NJ sales tax
   lotFee: 1.00,           // per-item handling fee
@@ -122,3 +124,21 @@ function generateItems(count = 1200) {
 }
 
 const ITEMS = generateItems();
+
+/* ---- Seller listings ----
+ * Products uploaded by approved sellers are stored under "njb_listings".
+ * Only listings the admin has APPROVED are added to the public catalog. */
+SITE.sellerCommission = 0.10; // 10% commission charged to sellers on each sale
+
+function approvedListings() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem("njb_listings") || "[]"); } catch {}
+  return list.filter(l => l.status === "approved").map(l => ({
+    id: l.id, title: l.title, brand: l.brand || "", category: l.category,
+    icon: (CATEGORIES.find(c => c.id === l.category) || {}).icon || "📦",
+    photos: l.photos, retail: +l.retail, bid: +l.startBid, bids: 0, condition: l.condition,
+    location: l.location, rating: "5.0", endsAt: l.endsAt, description: l.description,
+    seller: l.sellerName, sellerEmail: l.seller, code: l.code
+  }));
+}
+ITEMS.unshift(...approvedListings());

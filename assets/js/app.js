@@ -27,7 +27,7 @@ const Auth = {
     users[email] = {
       email, firstName: data.firstName, lastName: data.lastName, birthday: data.birthday || "",
       location: data.location, pw: await this.hash(data.password), phone: data.phone || "",
-      address: "", apt: "", city: "", state: "", zip: "", categories: [], verified: false,
+      address: "", apt: "", city: "", state: "", zip: "", categories: [], verified: false, role: "user",
       prefs: { outbid: true, won: true, newsletter: true, sms: false }, created: Date.now()
     };
     Store.set("users", users);
@@ -54,6 +54,20 @@ const Auth = {
   update(patch) {
     const u = this.current(); if (!u) return;
     const users = this.users(); users[u.email] = { ...users[u.email], ...patch }; Store.set("users", users);
+  },
+  role() { const u = this.current(); return u ? (u.role || "user") : null; },
+  isAdmin() { return this.role() === "admin"; },
+  isSeller() { return ["seller", "admin"].includes(this.role()); },
+  // Creates the owner/admin account the first time the site runs.
+  // CHANGE THIS PASSWORD after your first login (Account > Change Password).
+  async ensureAdmin() {
+    const users = this.users();
+    if (Object.values(users).some(u => u.role === "admin")) return;
+    const email = SITE.adminEmail;
+    users[email] = { ...(users[email] || {}), email, firstName: "Admin", lastName: SITE.name, birthday: "", location: LOCATIONS[0].id,
+      pw: await this.hash(SITE.adminDefaultPassword), phone: "", address: "", apt: "", city: "", state: "NJ", zip: "", categories: [],
+      verified: true, role: "admin", prefs: { outbid: true, won: true, newsletter: false, sms: false }, created: Date.now() };
+    Store.set("users", users);
   },
   logout() { Store.del("session"); sessionStorage.removeItem("njb_session_tmp"); },
   remove() { const u = this.current(); if (!u) return; const users = this.users(); delete users[u.email]; Store.set("users", users); this.logout(); }
@@ -142,6 +156,42 @@ function toast(msg, type = "") {
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 3200);
 }
 
+// Unique, easy-to-read verification code (no 0/O/1/I to avoid confusion).
+function genCode() {
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const used = new Set(Store.get("listings", []).map(l => l.code));
+  let c;
+  do { c = "NJB-" + [...Array(4)].map(() => A[Math.floor(Math.random() * A.length)]).join("") + "-" + [...Array(3)].map(() => A[Math.floor(Math.random() * A.length)]).join(""); }
+  while (used.has(c));
+  return c;
+}
+// Resize an uploaded image so it fits in browser storage.
+function compressImage(file, max = 900, q = 0.72) {
+  return new Promise((res, rej) => {
+    if (!file.type.startsWith("image/")) return rej(new Error("Only image files are allowed."));
+    const r = new FileReader();
+    r.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL("image/jpeg", q));
+      };
+      img.onerror = () => rej(new Error("Could not read the image."));
+      img.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
+}
+function saveStore(k, v) {
+  try { Store.set(k, v); return true; }
+  catch { toast("Storage is full. Delete old products or use fewer/smaller photos.", "error"); return false; }
+}
+function itemImg(it, cls = "") {
+  return it.photos && it.photos.length ? `<img src="${it.photos[0]}" alt="" class="${cls}" style="width:100%;height:100%;object-fit:cover">` : it.icon;
+}
+
 function condClass(c) { return c === "Used" ? "used" : c === "Damaged" ? "damaged" : ""; }
 
 function itemCard(raw) {
@@ -150,7 +200,7 @@ function itemCard(raw) {
   const loc = locById(it.location);
   const on = Watch.has(it.id);
   return `<article class="item-card">
-    <a class="img" href="item.html?id=${it.id}" style="background:${cat.bg}">${it.icon}
+    <a class="img" href="item.html?id=${it.id}" style="background:${cat.bg}">${itemImg(it)}
       <button class="watch-btn ${on ? "on" : ""}" data-watch="${it.id}" aria-label="Add to watchlist">${on ? "♥" : "♡"}</button>
     </a>
     <div class="body">
@@ -192,6 +242,8 @@ const I = {
   help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .9-1 1.7V15M12 19h.01"/></svg>',
   pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
   spot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h4l10-4v12L7 14H3z"/><path d="M7 14l1 5"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+  store: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 9l1.5-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6"/></svg>',
   menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
 };
 const SOCIAL_SVG = {
@@ -214,8 +266,14 @@ const ACCOUNT_NAV = [
   { icon: "bookmark", label: "Saved Searches", key: "searches" },
   { icon: "help", label: "Contact Us", href: "info.html#contact" }
 ];
+function roleLinks() {
+  const r = Auth.role();
+  return (r === "admin" ? `<li><a href="admin.html" style="color:var(--red-dark);font-weight:700">${I.shield}Admin Panel</a></li>` : "") +
+    (r === "seller" || r === "admin" ? `<li><a href="seller.html" style="font-weight:600">${I.store}Seller Center</a></li>`
+      : `<li><a href="sell.html">${I.store}Become a Seller</a></li>`);
+}
 function accountNavHTML(activeKey) {
-  return `<ul class="acct-nav">${ACCOUNT_NAV.map(n => {
+  return `<ul class="acct-nav">${roleLinks()}${ACCOUNT_NAV.map(n => {
     const href = n.href || `account.html#${n.key}`;
     let h = `<li><a href="${href}" class="${!n.subs && n.key === activeKey ? "active" : ""}">${I[n.icon]}${n.label}</a></li>`;
     if (n.subs) h += n.subs.map(([k, l]) => `<li class="sub"><a href="account.html#${k}" class="${k === activeKey ? "active" : ""}">${l}${k === "rewards" ? ' <span class="badge-soon">Coming soon</span>' : ""}</a></li>`).join("");
@@ -235,6 +293,18 @@ const Theme = {
 };
 Theme.apply();
 
+/* ---------------- Logo (inline so it adapts to dark mode) ---------------- */
+const LOGO_SVG = `<svg class="logo-svg" viewBox="0 0 222 56" fill="none" role="img" aria-label="${SITE.name}">
+  <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0263f"/><stop offset="1" stop-color="#8b0a10"/></linearGradient></defs>
+  <path d="M6 10a6 6 0 0 1 6-6h22l16 16v22a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6z" fill="url(#lg)"/>
+  <circle cx="38" cy="14" r="3" fill="#fff"/>
+  <g transform="rotate(-40 24 28)" fill="#fff"><rect x="14" y="18" width="18" height="8" rx="2"/><rect x="21.5" y="26" width="3" height="16" rx="1.5"/></g>
+  <rect x="12" y="40" width="18" height="3.2" rx="1.6" fill="#fff"/>
+  <text x="60" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800" fill="currentColor" letter-spacing="-0.5">NJ</text>
+  <text x="103" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="400" fill="#c8102e" letter-spacing="-0.5">bids</text>
+  <text x="61" y="51" font-family="Segoe UI, Arial, sans-serif" font-size="8.5" fill="#888" letter-spacing="2.2">LOCAL ONLINE AUCTIONS</text>
+</svg>`;
+
 /* ---------------- Layout ---------------- */
 const App = {
   location() { return Store.get("location", null) || (Auth.current() && Auth.current().location) || LOCATIONS[0].id; },
@@ -244,10 +314,10 @@ const App = {
     const u = Auth.current();
     const loc = locById(this.location());
     if (opts.minimal) {
-      return `<header class="site-header"><div class="header-inner"><a class="logo" href="index.html"><img src="assets/img/logo.svg" alt="${SITE.name}"></a></div></header>`;
+      return `<header class="site-header"><div class="header-inner"><a class="logo" href="index.html">${LOGO_SVG}</a></div></header>`;
     }
     return `<header class="site-header"><div class="header-inner">
-      <a class="logo" href="index.html"><img src="assets/img/logo.svg" alt="${SITE.name}"></a>
+      <a class="logo" href="index.html">${LOGO_SVG}</a>
       <form class="search-bar" action="search.html" role="search">
         <input name="q" type="search" placeholder="Explore all items..." value="${esc(param("q") || "")}" aria-label="Search items">
         <button type="submit">Explore</button>
@@ -272,6 +342,7 @@ const App = {
       : `<ul class="acct-nav">
           <li><a href="search.html">${I.gavel}Browse Auctions</a></li>
           <li><a href="info.html#how">${I.help}How It Works</a></li>
+          <li><a href="sell.html">${I.store}Become a Seller</a></li>
           <li><a href="info.html#contact">${I.help}Contact Us</a></li>
         </ul>
         <a class="btn btn-outline btn-block" href="login.html" style="margin-top:12px">Log In / Sign Up</a>`;
@@ -298,7 +369,7 @@ const App = {
           <li><a href="info.html#locations">Location &amp; Hours</a></li></ul></div>
         <div><h4>Services</h4><ul>
           <li><a href="info.html#estate">Estate Sales</a></li>
-          <li><a href="info.html#sell">Sell With Us</a></li></ul></div>
+          <li><a href="sell.html">Become a Seller</a></li></ul></div>
         <div><h4>Help Center</h4><ul>
           <li><a href="info.html#how">How It Works</a></li>
           <li><a href="info.html#faq">FAQ</a></li>
@@ -340,6 +411,7 @@ const App = {
   },
 
   init(opts = {}) {
+    Auth.ensureAdmin();
     document.body.insertAdjacentHTML("afterbegin", this.header(opts) + (opts.minimal ? "" : this.drawer()));
     document.body.insertAdjacentHTML("beforeend", this.footer());
     const drawer = qs("#drawer"), overlay = qs("#overlay");
