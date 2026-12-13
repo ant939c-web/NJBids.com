@@ -61,8 +61,8 @@ function resumen() {
   <div class="kpis">
     <div class="kpi"><small>Usuarios</small><b>${u.length}</b></div>
     <div class="kpi"><small>Vendedores</small><b>${u.filter(x => x.role === "seller").length}</b></div>
-    <div class="kpi"><small>Solicitudes pendientes</small><b style="color:var(--red)">${a.filter(x => x.status === "pending").length}</b></div>
-    <div class="kpi"><small>Productos por aprobar</small><b style="color:var(--red)">${l.filter(x => x.status === "pending").length}</b></div>
+    <div class="kpi"><small>Solicitudes pendientes</small><b style="color:var(--accent)">${a.filter(x => x.status === "pending").length}</b></div>
+    <div class="kpi"><small>Productos por aprobar</small><b style="color:var(--accent)">${l.filter(x => x.status === "pending").length}</b></div>
     <div class="kpi"><small>Productos de vendedores en vivo</small><b>${l.filter(x => x.status === "approved" && x.endsAt > Date.now()).length}</b></div>
     <div class="kpi"><small>Artículos en catálogo</small><b>${ITEMS.length.toLocaleString()}</b></div>
     <div class="kpi"><small>Pujas registradas</small><b>${totalBids}</b></div>
@@ -147,7 +147,7 @@ function productos() {
     <div class="review-card">
       <div>
         <div class="code-box" style="padding:10px;margin-bottom:10px"><div style="font-size:11px">CÓDIGO QUE DEBE VERSE EN LA FOTO</div><div class="code" style="font-size:24px">${l.code}</div></div>
-        <div class="photo-grid">${l.photos.map((p, i) => `<div class="ph"><img src="${p}" data-zoom>${i === 0 ? '<span style="position:absolute;left:4px;bottom:4px;background:var(--red-dark);color:#fff;font-size:10px;padding:2px 6px;border-radius:6px">FOTO CON CÓDIGO</span>' : ""}</div>`).join("")}</div>
+        <div class="photo-grid">${l.photos.map((p, i) => `<div class="ph"><img src="${p}" data-zoom>${i === 0 ? '<span style="position:absolute;left:4px;bottom:4px;background:var(--brand);color:#fff;font-size:10px;padding:2px 6px;border-radius:6px">FOTO CON CÓDIGO</span>' : ""}</div>`).join("")}</div>
         <div style="font-size:11px;color:var(--muted);margin-top:4px">Haz clic en una foto para ampliarla y leer el código.</div>
       </div>
       <div>

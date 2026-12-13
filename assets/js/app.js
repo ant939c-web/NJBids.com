@@ -538,7 +538,7 @@ const EMPTY_ART = (happy = true) => `<svg viewBox="0 0 160 150" width="150" aria
   <path d="M28 58 12 40l52-14 16 18z" fill="#efe6d6"/><path d="M132 58l16-18-52-14-16 18z" fill="#e4d8c3"/>
   <circle cx="62" cy="96" r="4" fill="#333"/><circle cx="98" cy="96" r="4" fill="#333"/>
   <path d="${happy ? "M66 110q14 10 28 0" : "M66 116q14-10 28 0"}" stroke="#333" stroke-width="3" fill="none" stroke-linecap="round"/>
-  <circle cx="122" cy="20" r="4" fill="var(--red)"/><path d="M122 26q-10 14 4 22" stroke="#bbb" stroke-dasharray="3 4" fill="none"/>
+  <circle cx="122" cy="20" r="4" fill="var(--accent)"/><path d="M122 26q-10 14 4 22" stroke="#bbb" stroke-dasharray="3 4" fill="none"/>
 </svg>`;
 function emptyState(text, happy = true, btn = true) {
   return `<div class="empty-state">${EMPTY_ART(happy)}<p>${text}</p>${btn ? '<a class="btn btn-primary" href="search.html" style="text-transform:none">Browse Products</a>' : ""}</div>`;
@@ -629,7 +629,7 @@ const ACCOUNT_NAV = [
 ];
 function roleLinks() {
   const r = Auth.role();
-  return (r === "admin" ? `<li><a href="admin.html" style="color:var(--red-dark);font-weight:700">${I.shield}Admin Panel</a></li>` : "") +
+  return (r === "admin" ? `<li><a href="admin.html" style="color:var(--brand);font-weight:700">${I.shield}Admin Panel</a></li>` : "") +
     (r === "seller" || r === "admin" ? `<li><a href="seller.html" style="font-weight:600">${I.store}Seller Center</a></li>`
       : `<li><a href="sell.html">${I.store}Become a Seller</a></li>`);
 }
@@ -658,13 +658,13 @@ Theme.apply();
 
 /* ---------------- Logo (inline so it adapts to dark mode) ---------------- */
 const LOGO_SVG = `<svg class="logo-svg" viewBox="0 0 222 56" fill="none" role="img" aria-label="${SITE.name}">
-  <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0263f"/><stop offset="1" stop-color="#8b0a10"/></linearGradient></defs>
+  <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f5a9e"/><stop offset="1" stop-color="#0b2447"/></linearGradient></defs>
   <path d="M6 10a6 6 0 0 1 6-6h22l16 16v22a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6z" fill="url(#lg)"/>
-  <circle cx="38" cy="14" r="3" fill="#fff"/>
+  <circle cx="38" cy="14" r="3.4" fill="#f28a2e"/>
   <g transform="rotate(-40 24 28)" fill="#fff"><rect x="14" y="18" width="18" height="8" rx="2"/><rect x="21.5" y="26" width="3" height="16" rx="1.5"/></g>
   <rect x="12" y="40" width="18" height="3.2" rx="1.6" fill="#fff"/>
   <text x="60" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800" fill="currentColor" letter-spacing="-0.5">NJ</text>
-  <text x="103" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="400" fill="#c8102e" letter-spacing="-0.5">bids</text>
+  <text x="103" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="400" fill="#e8650f" letter-spacing="-0.5">bids</text>
   <text x="61" y="51" font-family="Segoe UI, Arial, sans-serif" font-size="8.5" fill="#888" letter-spacing="2.2">LOCAL ONLINE AUCTIONS</text>
 </svg>`;
 

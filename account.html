@@ -115,7 +115,7 @@ function pickups() {
         <h2>${L.label}</h2><p class="sub">${L.address}, ${L.city}, ${L.state} ${L.zip} · ${L.hours}</p>
         ${ws.map(w => { const left = Orders.deadline(w) - Date.now(); return `<label class="pick-item"><input type="checkbox" checked data-pick="${w.id}">
           <span class="th">${thumb(w)}</span><span style="flex:1;min-width:0"><a href="item.html?id=${w.id}" style="color:var(--text)">${esc(w.title)}</a>
-          <div style="font-size:12px;color:${left < 2 * DAY ? "var(--red)" : "var(--muted)"}">Item #${w.id} · Pick up by ${dtFmt(Orders.deadline(w))}</div></span>
+          <div style="font-size:12px;color:${left < 2 * DAY ? "var(--accent)" : "var(--muted)"}">Item #${w.id} · Pick up by ${dtFmt(Orders.deadline(w))}</div></span>
           <span style="text-align:right;font-size:13px"><b>${fmt2(w.total)}</b><br><a href="#" data-cancel-item="${w.id}" style="font-size:12px">Cancel item</a></span></label>`; }).join("")}
         <h3 style="font-size:15px;margin:16px 0 8px">Choose a day and time</h3>
         ${days.length ? `<div class="slot-days">${days.map((d, i) => `<button type="button" data-day="${i}" class="${i ? "" : "sel"}">${new Date(d.d).toLocaleDateString("en-US", { weekday: "short" })}<br><b>${new Date(d.d).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</b></button>`).join("")}</div>
@@ -156,7 +156,7 @@ function pickups() {
 }
 
 /* ======================= Appointments ======================= */
-const AP_STATUS = { scheduled: ["Scheduled", "#2c4fb5"], complete: ["Complete", "#1d7a3b"], canceled: ["Canceled", "var(--red-dark)"], missed: ["Missed", "var(--red-dark)"] };
+const AP_STATUS = { scheduled: ["Scheduled", "#2c4fb5"], complete: ["Complete", "#1d7a3b"], canceled: ["Canceled", "var(--brand)"], missed: ["Missed", "var(--brand)"] };
 function appointments() {
   const ap = Appts.list().slice().sort((a, b) => b.time - a.time);
   view.innerHTML = `<div class="acc-head"><div><h1>Appointments</h1><div class="count">${ap.length} Appointment${ap.length === 1 ? "" : "s"}</div></div></div>` +
@@ -469,7 +469,7 @@ let chan = "email";
 function communication() {
   const p = Prefs.get();
   view.innerHTML = `<div class="acc-head"><div><h1>Communication Preferences</h1><div class="count">You can control when you receive communications here:</div></div></div>
-    <div class="chan-tabs">${[["email", "✉ Email"], ["text", "💬 Text"], ["push", "🗨 Push"]].map(([k, t]) => `<button data-ch="${k}" class="${chan === k ? "active" : ""}">${t}${k === "push" ? ' <span title="Push notifications are sent to your phone or browser when you allow them." style="display:inline-flex;width:18px;height:18px;border-radius:50%;background:var(--red-dark);color:#fff;font-size:11px;align-items:center;justify-content:center">?</span>' : ""}</button>`).join("")}</div>
+    <div class="chan-tabs">${[["email", "✉ Email"], ["text", "💬 Text"], ["push", "🗨 Push"]].map(([k, t]) => `<button data-ch="${k}" class="${chan === k ? "active" : ""}">${t}${k === "push" ? ' <span title="Push notifications are sent to your phone or browser when you allow them." style="display:inline-flex;width:18px;height:18px;border-radius:50%;background:var(--brand);color:#fff;font-size:11px;align-items:center;justify-content:center">?</span>' : ""}</button>`).join("")}</div>
     <div class="pref-grid">${PREF_GROUPS.map(g => { const anyOn = g.items.some(([k]) => p[chan][k]); return `<div class="pref-group">
       <header>${g.title}<label class="switch"><input type="checkbox" data-grp="${g.key}" ${anyOn ? "checked" : ""}><span></span></label></header>
       <div class="pref-list ${anyOn ? "" : "off"}">${g.items.map(([k, t, ic]) => `<label><span>${ic}</span>${t}<span class="switch"><input type="checkbox" data-pk="${k}" ${p[chan][k] ? "checked" : ""}><span></span></span></label>`).join("")}</div></div>`; }).join("")}</div>

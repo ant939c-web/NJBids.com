@@ -46,3 +46,14 @@ Esta versión guarda todo en el navegador (`localStorage`), así que funciona co
 3. Pagos con Stripe (la billetera actual es demo; nunca guarda el número completo de tarjeta).
 4. SMS reales para verificación (p. ej. Twilio) e inicio de sesión real con Apple/Google/Facebook.
 5. Fotos reales de los artículos (ahora se usan íconos).
+
+## Colores de la marca
+
+La paleta es **azul marino + naranja** y se controla desde las variables al inicio de `assets/css/style.css`:
+
+- `--brand` (azul marino): enlaces, iconos y estados activos.
+- `--brand-2` (azul muy oscuro): portada, pie de página y botones oscuros.
+- `--accent` (naranja): contadores y detalles.
+- `--brand-grad`: los botones principales (naranja).
+
+Para cambiar el tono de toda la web basta con editar esas variables. El logo está en `assets/img/logo.svg` y también dentro de `assets/js/app.js` (`LOGO_SVG`).
