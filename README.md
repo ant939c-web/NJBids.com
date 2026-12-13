@@ -49,11 +49,8 @@ Esta versión guarda todo en el navegador (`localStorage`), así que funciona co
 
 ## Colores de la marca
 
-La paleta es **azul marino + naranja** y se controla desde las variables al inicio de `assets/css/style.css`:
+La web trae 5 paletas: **morado y dorado** (la predeterminada), azul marino y naranja, turquesa y coral, negro y dorado, y café con verde agua.
 
-- `--brand` (azul marino): enlaces, iconos y estados activos.
-- `--brand-2` (azul muy oscuro): portada, pie de página y botones oscuros.
-- `--accent` (naranja): contadores y detalles.
-- `--brand-grad`: los botones principales (naranja).
-
-Para cambiar el tono de toda la web basta con editar esas variables. El logo está en `assets/img/logo.svg` y también dentro de `assets/js/app.js` (`LOGO_SVG`).
+- **Probarlas:** entra como admin, abre **Panel de Administración → Apariencia** y toca una paleta. Esa elección solo se guarda en tu navegador.
+- **Fijarla para todos los visitantes:** cambia `SITE.palette` en `assets/js/data.js` (por ejemplo `SITE.palette = "turquesa";`).
+- Los colores de cada paleta están al inicio de `assets/css/style.css` (`html[data-palette="..."]`). El logo cambia de color solo con la paleta; el archivo `assets/img/logo.svg` (el icono de la pestaña) está en morado.

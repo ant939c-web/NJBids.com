@@ -132,6 +132,15 @@ const ITEMS = generateItems();
 /* ---- Seller listings ----
  * Products uploaded by approved sellers are stored under "njb_listings".
  * Only listings the admin has APPROVED are added to the public catalog. */
+// Site colors. Options: "morado", "azul", "turquesa", "dorado", "vino".
+SITE.palette = "morado";
+const PALETTES = [
+  { id: "morado", name: "Morado y dorado", colors: ["#4c1d95", "#7c3aed", "#f5b301"] },
+  { id: "azul", name: "Azul marino y naranja", colors: ["#0b2447", "#14396b", "#f07c1c"] },
+  { id: "turquesa", name: "Turquesa y coral", colors: ["#083d41", "#14a3a8", "#ff7a59"] },
+  { id: "dorado", name: "Negro y dorado", colors: ["#151515", "#2b2b2b", "#e7b93f"] },
+  { id: "vino", name: "Café y verde agua", colors: ["#2b1716", "#6b3f3c", "#2fae9c"] }
+];
 SITE.sellerCommission = 0.10; // 10% commission charged to sellers on each sale
 
 function approvedListings() {

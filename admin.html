@@ -48,7 +48,7 @@ function tabs(key) {
   const rt = allUserData("returns").filter(x => x.status === "pending").length;
   const T = [["resumen", "Resumen"], ["solicitudes", "Solicitudes de vendedor", pa], ["productos", "Productos por aprobar", pl],
     ["publicados", "Productos publicados"], ["usuarios", "Usuarios"], ["citas", "Citas de recogida", ap], ["devoluciones", "Devoluciones", rt],
-    ["tarifas", "Tarifas"], ["mensajes", "Mensajes", tk]];
+    ["tarifas", "Tarifas"], ["mensajes", "Mensajes", tk], ["apariencia", "Apariencia"]];
   qs("#tabs").innerHTML = T.map(([k, t, c]) => `<a href="#${k}" class="${k === key ? "active" : ""}">${t}${c ? `<span class="count">${c}</span>` : ""}</a>`).join("");
 }
 
@@ -240,6 +240,18 @@ function usuarios() {
 }
 
 /* ---------- Mensajes ---------- */
+function apariencia() {
+  const cur = Theme.palette();
+  qs("#view").innerHTML = `<div class="panel">
+    <h2 style="margin-top:0">Colores de la web</h2>
+    <p style="font-size:14px;color:var(--muted);margin-top:0">Toca una paleta para ver cómo queda la web con esos colores.</p>
+    <div class="pal-grid">${PALETTES.map(p => `<button class="pal ${p.id === cur ? "sel" : ""}" data-pal="${p.id}">
+      <span class="sw">${p.colors.map(c => `<i style="background:${c}"></i>`).join("")}</span>
+      <b>${p.name}</b>${p.id === SITE.palette ? '<small>Predeterminada</small>' : ""}</button>`).join("")}</div>
+    <div class="notice" style="margin-top:16px;font-size:13.5px">Tu elección se guarda en <b>este navegador</b>, para que puedas probar. Para que <b>todos los visitantes</b> vean la misma paleta, cambia <code>SITE.palette</code> en <code>assets/js/data.js</code> (opciones: ${PALETTES.map(p => `<code>${p.id}</code>`).join(", ")}).</div>
+  </div>`;
+  qsa("[data-pal]").forEach(b => b.onclick = () => { Theme.setPalette(b.dataset.pal); apariencia(); toast("Paleta aplicada: " + PALETTES.find(p => p.id === b.dataset.pal).name); });
+}
 function mensajes() {
   const t = Store.get("tickets", []).map((x, i) => ({ ...x, i })).reverse();
   view.innerHTML = t.length ? t.map(x => `<div class="panel" style="${x.done ? "opacity:.6" : ""}">
@@ -300,7 +312,7 @@ function tarifas() {
   });
 }
 
-const VIEWS = { resumen, solicitudes, productos, publicados, usuarios, citas, mensajes, devoluciones, tarifas };
+const VIEWS = { apariencia, resumen, solicitudes, productos, publicados, usuarios, citas, mensajes, devoluciones, tarifas };
 function route() {
   const key = location.hash.slice(1).split("?")[0] || "resumen";
   tabs(key); (VIEWS[key] || resumen)(); scrollTo({ top: 0 });

@@ -651,20 +651,23 @@ const Theme = {
   apply(p = this.pref()) {
     const dark = p === "dark" || (p === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.documentElement.dataset.palette = this.palette();
   },
+  palette() { const p = Store.get("palette", null); return PALETTES.some(x => x.id === p) ? p : SITE.palette; },
+  setPalette(id) { if (id === SITE.palette) Store.del("palette"); else Store.set("palette", id); this.apply(); },
   set(p) { Store.set("theme", p); this.apply(p); qsa(".theme-toggle button").forEach(b => b.classList.toggle("active", b.dataset.theme === p)); }
 };
 Theme.apply();
 
 /* ---------------- Logo (inline so it adapts to dark mode) ---------------- */
 const LOGO_SVG = `<svg class="logo-svg" viewBox="0 0 222 56" fill="none" role="img" aria-label="${SITE.name}">
-  <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f5a9e"/><stop offset="1" stop-color="#0b2447"/></linearGradient></defs>
+  <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--logo-1)"/><stop offset="1" style="stop-color:var(--logo-2)"/></linearGradient></defs>
   <path d="M6 10a6 6 0 0 1 6-6h22l16 16v22a6 6 0 0 1-6 6H12a6 6 0 0 1-6-6z" fill="url(#lg)"/>
-  <circle cx="38" cy="14" r="3.4" fill="#f28a2e"/>
+  <circle cx="38" cy="14" r="3.4" style="fill:var(--logo-dot)"/>
   <g transform="rotate(-40 24 28)" fill="#fff"><rect x="14" y="18" width="18" height="8" rx="2"/><rect x="21.5" y="26" width="3" height="16" rx="1.5"/></g>
   <rect x="12" y="40" width="18" height="3.2" rx="1.6" fill="#fff"/>
   <text x="60" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800" fill="currentColor" letter-spacing="-0.5">NJ</text>
-  <text x="103" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="400" fill="#e8650f" letter-spacing="-0.5">bids</text>
+  <text x="103" y="38" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="400" style="fill:var(--logo-bids)" letter-spacing="-0.5">bids</text>
   <text x="61" y="51" font-family="Segoe UI, Arial, sans-serif" font-size="8.5" fill="#888" letter-spacing="2.2">LOCAL ONLINE AUCTIONS</text>
 </svg>`;
 
