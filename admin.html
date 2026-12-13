@@ -33,6 +33,9 @@ function zoomable() {
     z.onclick = () => z.remove(); document.body.appendChild(z);
   });
 }
+// Collect a per-user list (appts, returns, fees...) from every account, tagging each row with its owner's email.
+function allUserData(k) { return Object.keys(users()).flatMap(email => U.get(k, [], email).map(x => ({ ...x, _email: email }))); }
+const userName = email => { const u = users()[email]; return u ? `${u.firstName} ${u.lastName}` : email; };
 function setApps(a) { Store.set("applications", a); }
 function setListings(l) { saveStore("listings", l); }
 function setUserRole(email, role) { const u = users(); if (u[email]) { u[email].role = role; Store.set("users", u); } }
@@ -41,8 +44,11 @@ function tabs(key) {
   const pa = apps().filter(a => a.status === "pending").length;
   const pl = listings().filter(l => l.status === "pending").length;
   const tk = Store.get("tickets", []).filter(t => !t.done).length;
+  const ap = allUserData("appts").filter(x => x.status === "scheduled").length;
+  const rt = allUserData("returns").filter(x => x.status === "pending").length;
   const T = [["resumen", "Resumen"], ["solicitudes", "Solicitudes de vendedor", pa], ["productos", "Productos por aprobar", pl],
-    ["publicados", "Productos publicados"], ["usuarios", "Usuarios"], ["mensajes", "Mensajes", tk], ["devoluciones", "Devoluciones"]];
+    ["publicados", "Productos publicados"], ["usuarios", "Usuarios"], ["citas", "Citas de recogida", ap], ["devoluciones", "Devoluciones", rt],
+    ["tarifas", "Tarifas"], ["mensajes", "Mensajes", tk]];
   qs("#tabs").innerHTML = T.map(([k, t, c]) => `<a href="#${k}" class="${k === key ? "active" : ""}">${t}${c ? `<span class="count">${c}</span>` : ""}</a>`).join("");
 }
 
@@ -117,6 +123,7 @@ function solicitudes() {
     if (!users()[a.email]) return toast("La cuenta de este usuario ya no existe", "error");
     a.status = "approved"; a.reviewed = Date.now(); setApps(all);
     if (users()[a.email].role !== "admin") setUserRole(a.email, "seller");
+    Notify.add(a.email, "Congratulations! Your seller application was approved. You can now list products in the Seller Center.", "seller.html", "seller");
     toast(`${a.firstName} ahora es vendedor`); route();
   });
   qsa("[data-reject-app]").forEach(b => b.onclick = () => {
@@ -124,6 +131,7 @@ function solicitudes() {
     if (note === null) return;
     const all = apps(); const a = all.find(x => x.id === b.dataset.rejectApp);
     a.status = "rejected"; a.note = note; a.reviewed = Date.now(); setApps(all);
+    Notify.add(a.email, "Your seller application was not approved. Reason: " + note, "sell.html", "seller");
     toast("Solicitud rechazada"); route();
   });
 }
@@ -172,6 +180,7 @@ function productos() {
     if (qsa(".pchk-" + id).some(c => !c.checked)) return toast("Marca toda la lista de verificación antes de aprobar", "error");
     const all = listings(); const l = all.find(x => x.id === id);
     l.status = "approved"; l.approvedAt = Date.now(); l.endsAt = Date.now() + l.days * 86400000; setListings(all);
+    Notify.add(l.seller, `Your product "${l.title}" was approved and is now live.`, "item.html?id=" + l.id, "listing");
     toast("Producto publicado"); route();
   });
   qsa("[data-reject-l]").forEach(b => b.onclick = () => {
@@ -179,6 +188,7 @@ function productos() {
     if (note === null) return;
     const all = listings(); const l = all.find(x => x.id === +b.dataset.rejectL);
     l.status = "rejected"; l.note = note; setListings(all);
+    Notify.add(l.seller, `Your product "${l.title}" was not approved. Reason: ${note}`, "seller.html#rejected", "listing");
     toast("Producto rechazado"); route();
   });
 }
@@ -198,7 +208,8 @@ function publicados() {
   qsa("[data-remove]").forEach(b => b.onclick = () => {
     const note = prompt("Motivo para retirar el producto:", "Retirado por el administrador.");
     if (note === null) return;
-    const all = listings(); const l = all.find(x => x.id === +b.dataset.remove); l.status = "rejected"; l.note = note; setListings(all); route();
+    const all = listings(); const l = all.find(x => x.id === +b.dataset.remove); l.status = "rejected"; l.note = note; setListings(all);
+    Notify.add(l.seller, `Your product "${l.title}" was removed. Reason: ${note}`, "seller.html#rejected", "listing"); route();
   });
 }
 
@@ -240,15 +251,56 @@ function mensajes() {
   qsa("[data-done]").forEach(b => b.onclick = () => { const all = Store.get("tickets", []); all[+b.dataset.done].done = true; Store.set("tickets", all); route(); });
 }
 
-/* ---------- Devoluciones ---------- */
-function devoluciones() {
-  const r = Store.get("returns", []);
-  view.innerHTML = r.length ? `<div class="panel"><table class="table"><thead><tr><th>Artículo</th><th>Motivo</th><th>Detalles</th><th>Fecha</th></tr></thead><tbody>
-    ${r.map(x => `<tr><td><a href="item.html?id=${x.id}">#${x.id}</a></td><td>${esc(x.reason)}</td><td>${esc(x.note || "")}</td><td>${date(x.time)}</td></tr>`).join("")}</tbody></table></div>`
-    : `<div class="panel empty"><p>No hay solicitudes de devolución.</p></div>`;
+/* ---------- Citas ---------- */
+function citas() {
+  const f = new URLSearchParams(location.hash.split("?")[1]).get("f") || "scheduled";
+  const list = allUserData("appts").filter(a => f === "all" || a.status === f).sort((a, b) => f === "scheduled" ? a.time - b.time : b.time - a.time);
+  const ST = { scheduled: ["Programada", "blue"], complete: ["Completada", "green"], canceled: ["Cancelada", "red"], missed: ["No se presentó", "red"] };
+  view.innerHTML = `<div class="tabs">${[["scheduled", "Programadas"], ["complete", "Completadas"], ["missed", "No se presentó"], ["canceled", "Canceladas"], ["all", "Todas"]].map(([k, t]) => `<a href="#citas?f=${k}" class="${k === f ? "active" : ""}">${t}</a>`).join("")}</div>` +
+    (list.length ? list.map(a => { const wins = Orders.wins(a._email); const L = locById(a.loc); return `<div class="panel">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>${date(a.time)} — ${L.label}</h2><span class="chip ${ST[a.status][1]}">${ST[a.status][0]}</span></div>
+      <p class="sub" style="margin:4px 0 8px">Cliente: <b>${esc(userName(a._email))}</b> (${esc(a._email)}) · ${a.items.length} artículo(s)</p>
+      ${a.items.map(i => `<div style="font-size:13.5px;padding:4px 0;border-bottom:1px solid var(--line)">#${i} — ${esc((wins[i] || {}).title || "")}</div>`).join("")}
+      ${a.status === "scheduled" ? `<div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn btn-primary" data-done-ap="${a.id}" data-em="${esc(a._email)}">✔ Entregado (recogido)</button>
+        <button class="btn btn-outline" data-miss-ap="${a.id}" data-em="${esc(a._email)}">No se presentó</button></div>` : ""}</div>`; }).join("")
+      : `<div class="panel empty"><p>No hay citas en esta lista.</p></div>`);
+  qsa("[data-done-ap]").forEach(b => b.onclick = () => { if (confirm("¿Confirmas que el cliente recogió todos los artículos?")) { Appts.complete(b.dataset.doneAp, b.dataset.em); toast("Cita completada"); route(); } });
+  qsa("[data-miss-ap]").forEach(b => b.onclick = () => { if (confirm("¿Marcar como no se presentó? Los artículos vuelven a 'por recoger'.")) { Appts.missed(b.dataset.missAp, b.dataset.em); toast("Marcada como no presentada"); route(); } });
 }
 
-const VIEWS = { resumen, solicitudes, productos, publicados, usuarios, mensajes, devoluciones };
+/* ---------- Devoluciones ---------- */
+function devoluciones() {
+  const r = allUserData("returns").sort((a, b) => (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) || b.created - a.created);
+  const ST = { pending: ["Pendiente", "amber"], approved: ["Aprobada (reembolsada)", "green"], denied: ["Rechazada", "red"] };
+  view.innerHTML = r.length ? r.map(x => { const w = Orders.wins(x._email)[x.itemId] || {}; return `<div class="panel">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px"><h2>#${x.itemId} — ${esc(w.title || "")}</h2><span class="chip ${ST[x.status][1]}">${ST[x.status][0]}</span></div>
+    <dl class="kv" style="margin-top:10px"><dt>Cliente</dt><dd>${esc(userName(x._email))} (${esc(x._email)})</dd><dt>Motivo</dt><dd>${esc(x.reason)}</dd><dt>Detalles</dt><dd>${esc(x.note || "—")}</dd>
+      <dt>Solicitada</dt><dd>${date(x.created)}</dd><dt>Reembolso</dt><dd>${w.total ? fmt2(w.total) : "—"}</dd>${x.decided ? `<dt>Decisión</dt><dd>${date(x.decided)} ${esc(x.note && x.status === "denied" ? "— " + x.note : "")}</dd>` : ""}</dl>
+    ${x.status === "pending" ? `<div style="display:flex;gap:10px;margin-top:12px"><button class="btn btn-primary" data-ok-ret="${x.id}" data-em="${esc(x._email)}">✔ Aprobar y reembolsar</button><button class="btn btn-outline" data-no-ret="${x.id}" data-em="${esc(x._email)}">✖ Rechazar</button></div>` : ""}
+  </div>`; }).join("") : `<div class="panel empty"><p>No hay solicitudes de devolución.</p></div>`;
+  qsa("[data-ok-ret]").forEach(b => b.onclick = () => { if (confirm("¿Aprobar la devolución y reembolsar al cliente?")) { Returns.decide(b.dataset.em, b.dataset.okRet, true); toast("Devolución aprobada"); route(); } });
+  qsa("[data-no-ret]").forEach(b => b.onclick = () => { const n = prompt("Motivo del rechazo (el cliente lo verá):", "El artículo no cumple la política de devoluciones."); if (n !== null) { Returns.decide(b.dataset.em, b.dataset.noRet, false, n); toast("Devolución rechazada"); route(); } });
+}
+
+/* ---------- Tarifas ---------- */
+function tarifas() {
+  const f = new URLSearchParams(location.hash.split("?")[1]).get("f") || "due";
+  const list = allUserData("fees").filter(x => x.status === f).sort((a, b) => b.issued - a.issued);
+  const total = round2(list.reduce((s, x) => s + x.amount, 0));
+  view.innerHTML = `<div class="tabs">${[["due", "Pendientes"], ["paid", "Pagadas"], ["waived", "Perdonadas"]].map(([k, t]) => `<a href="#tarifas?f=${k}" class="${k === f ? "active" : ""}">${t}</a>`).join("")}</div>
+    <div class="panel" style="overflow-x:auto"><p class="sub" style="margin-top:0">${list.length} tarifa(s) · Total ${fmt2(total)}</p>
+    ${list.length ? `<table class="table"><thead><tr><th>Cliente</th><th>Tipo</th><th>Inventario</th><th>Monto</th><th>Emitida</th><th></th></tr></thead><tbody>
+    ${list.map(x => `<tr><td>${esc(userName(x._email))}<div style="font-size:11px;color:var(--muted)">${esc(x._email)}</div></td><td>${esc(x.type)}</td><td>#${x.inv}</td><td><b>${fmt2(x.amount)}</b></td><td>${new Date(x.issued).toLocaleDateString()}</td>
+      <td>${f === "due" ? `<button class="btn btn-sm btn-outline" data-waive="${x.id}" data-em="${esc(x._email)}" style="text-transform:none">Perdonar</button>` : ""}</td></tr>`).join("")}</tbody></table>` : "<p>No hay tarifas aquí.</p>"}</div>`;
+  qsa("[data-waive]").forEach(b => b.onclick = () => {
+    const all = Fees.all(b.dataset.em); const fee = all.find(x => x.id === b.dataset.waive); fee.status = "waived"; fee.waivedAt = Date.now();
+    U.set("fees", all, b.dataset.em);
+    Notify.add(b.dataset.em, `Good news! Your ${fee.type.toLowerCase()} of ${fmt2(fee.amount)} was waived.`, "account.html#fees", "fee");
+    toast("Tarifa perdonada"); route();
+  });
+}
+
+const VIEWS = { resumen, solicitudes, productos, publicados, usuarios, citas, mensajes, devoluciones, tarifas };
 function route() {
   const key = location.hash.slice(1).split("?")[0] || "resumen";
   tabs(key); (VIEWS[key] || resumen)(); scrollTo({ top: 0 });

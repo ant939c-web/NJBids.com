@@ -76,8 +76,12 @@
 <script>
 App.init();
 const user = Auth.current();
+if (user) {
+  qs(".hero-text h1").textContent = `Hi ${user.firstName}, Welcome Back to ${SITE.name}`;
+  qs(".hero-text p").textContent = "Start browsing thousands of auctions ending daily";
+}
 qs("#heroCta").innerHTML = user
-  ? `<a class="btn btn-primary" href="search.html">Browse Auctions</a> <a class="btn btn-ghost" href="account.html#active">My Auctions</a>`
+  ? `<a class="btn btn-primary" href="search.html">Search Auctions</a> <a class="btn btn-ghost" href="account.html#active">My Auctions</a>`
   : `<a class="btn btn-primary" href="signup.html">Create Account</a> <a class="btn btn-ghost" href="login.html">Login</a>`;
 
 const tiles = [["🍳","#e8e2d8"],["📷","#3c3c3c"],["🪴","#5a5040"],["⚾","#b08a5e"],["👜","#6b5b4a"],["🖌️","#c8a77c"],["🥣","#7a6a5e"],["🛟","#3aa6d0"]];

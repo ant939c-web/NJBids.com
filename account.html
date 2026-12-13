@@ -8,8 +8,8 @@
   <link rel="stylesheet" href="assets/css/style.css">
 </head>
 <body>
-<main class="container">
-  <div class="account-layout">
+<main class="container" style="max-width:1300px">
+  <div class="account-layout" style="grid-template-columns:270px 1fr">
     <aside class="card account-side" id="side"></aside>
     <section class="account-main" id="view"></section>
   </div>
@@ -23,124 +23,332 @@ App.init();
 const STATES = ["AL","AK","AZ","AR","CA","CO","CT","DE","DC","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC","SD","TN","TX","UT","VT","VA","WA","WV","WI","WY"];
 const view = qs("#view");
 const me = () => Auth.current();
+const dFmt = t => new Date(t).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+const dtFmt = t => new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+const thumb = w => w.photo ? `<img src="${w.photo}" alt="">` : (w.icon || "📦");
+const WIN_STATUS = {
+  awaiting: ["Awaiting pickup", "amber"], scheduled: ["Pickup scheduled", "blue"], picked: ["Picked up", "green"],
+  canceled: ["Canceled", "red"], forfeited: ["Forfeited", "red"], returned: ["Returned", "gr"]
+};
+// Migrate cards saved by the previous version
+(() => { const old = Store.get("cards_" + me().email, null); if (old && !Wallet.cards().length) { U.set("cards", old.map((c, i) => ({ ...c, isDefault: i === 0 }))); Store.del("cards_" + me().email); } })();
 
-/* ---------- Bid buckets ---------- */
-function buckets() {
-  const u = me(); const now = Date.now();
+/* ======================= My Auctions lists ======================= */
+const LIVE_SORTS = [["end-asc", "Ending (Earliest - Latest)"], ["end-desc", "Ending (Latest - Earliest)"], ["price-asc", "Price (Low - High)"], ["price-desc", "Price (High - Low)"]];
+const ENDED_SORTS = [["end-desc", "Ended (Latest - Earliest)"], ["end-asc", "Ended (Earliest - Latest)"], ["price-asc", "Price (Low - High)"], ["price-desc", "Price (High - Low)"]];
+const listState = { q: "", sort: null, page: 1 };
+
+function rawFromWin(w) {
+  return ITEMS.find(i => i.id === w.id) || { id: w.id, title: w.title, icon: w.icon || "📦", photos: w.photo ? [w.photo] : null, category: w.category,
+    retail: w.price, bid: w.price, bids: 1, condition: "", location: w.location, rating: "5", endsAt: w.endedAt };
+}
+function listData(key) {
+  const u = me(), now = Date.now();
   const mine = Bids.mine();
-  return {
-    active: mine.filter(i => i.endsAt > now),
-    winning: mine.filter(i => i.endsAt > now && i.leader === u.email),
-    outbid: mine.filter(i => i.endsAt > now && i.leader !== u.email),
-    won: mine.filter(i => i.endsAt <= now && i.leader === u.email),
-    lost: mine.filter(i => i.endsAt <= now && i.leader !== u.email),
-    watchlist: Watch.list().map(id => ITEMS.find(i => i.id === id)).filter(Boolean).map(i => Bids.state(i))
+  switch (key) {
+    case "active": return { title: "Active Auctions", items: mine.filter(i => i.endsAt > now), empty: "You don't have any active auctions", happy: true };
+    case "outbid": return { title: "Outbid Auctions", items: mine.filter(i => i.endsAt > now && i.leader !== u.email), empty: "You haven't been outbid on any active auctions", happy: true };
+    case "winning": return { title: "Winning Auctions", items: mine.filter(i => i.endsAt > now && i.leader === u.email), empty: "You are not winning any active auctions", happy: false };
+    case "watchlist": return { title: "Watchlist Auctions", items: Watch.list().map(id => ITEMS.find(i => i.id === id)).filter(Boolean).map(i => Bids.state(i)), empty: "Your watchlist is empty. Tap ♡ on any item to save it here.", happy: true };
+    case "won": return { title: "Won Auctions", ended: true, mode: "won", items: Orders.list().map(w => ({ ...Bids.state(rawFromWin(w)), _win: w })), empty: "You haven't won any auctions yet", happy: true };
+    case "lost": return { title: "Lost Auctions", ended: true, mode: "lost", items: mine.filter(i => i.endsAt <= now && i.leader !== u.email), empty: "You haven't lost any auctions", happy: true };
+  }
+}
+function wonFoot(w) {
+  return { awaiting: { foot: "SCHEDULE PICK UP", footLink: "account.html#pickups", footClass: "explore" }, scheduled: { foot: "PICK UP SCHEDULED", footLink: "account.html#appointments" },
+    picked: { foot: "PICKED UP", footClass: "green", footLink: "account.html#purchases" }, canceled: { foot: "CANCELED", footLink: "account.html#purchases" },
+    forfeited: { foot: "EXPIRED", footLink: "account.html#purchases" }, returned: { foot: "RETURNED", footLink: "account.html#returns" } }[w.status] || {};
+}
+function renderList(key) {
+  const d = listData(key);
+  const sorts = d.ended ? ENDED_SORTS : LIVE_SORTS;
+  if (!listState.sort || !sorts.some(s => s[0] === listState.sort)) listState.sort = sorts[0][0];
+  view.innerHTML = `<div class="acc-head"><div><h1>${d.title}</h1><div class="count">${d.items.length} Auction${d.items.length === 1 ? "" : "s"}</div></div></div>
+    <div class="acc-tools"><div class="s"><input type="search" id="lq" placeholder="Search titles or inventory #" value="${esc(listState.q)}"></div>
+      <div class="sort-box"><small>Sort By</small><select id="ls">${sorts.map(([v, t]) => `<option value="${v}" ${v === listState.sort ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
+    <div id="lgrid"></div><div class="pager" id="lpager"></div>`;
+  const fill = () => {
+    const q = listState.q.toLowerCase().trim();
+    let items = d.items.filter(i => !q || i.title.toLowerCase().includes(q) || String(i.id).includes(q));
+    const [f, dir] = listState.sort.split("-"); const k = f === "price" ? "bid" : "endsAt";
+    items.sort((a, b) => dir === "asc" ? a[k] - b[k] : b[k] - a[k]);
+    if (!d.items.length) { qs("#lgrid").innerHTML = emptyState(d.empty, d.happy, key !== "winning"); qs("#lpager").innerHTML = ""; return; }
+    if (!items.length) { qs("#lgrid").innerHTML = emptyState("No auctions match your search", false, false); qs("#lpager").innerHTML = ""; return; }
+    const PER = 36, pages = Math.ceil(items.length / PER); listState.page = Math.min(listState.page, pages);
+    qs("#lgrid").innerHTML = `<div class="ac-grid">${items.slice((listState.page - 1) * PER, listState.page * PER).map(i => itemCard(i, d.mode, i._win ? wonFoot(i._win) : {})).join("")}</div>`;
+    qs("#lpager").innerHTML = pages > 1 ? [...Array(pages)].map((_, p) => `<button data-p="${p + 1}" class="${p + 1 === listState.page ? "active" : ""}">${p + 1}</button>`).join("") : "";
+  };
+  fill();
+  qs("#lq").oninput = e => { listState.q = e.target.value; listState.page = 1; fill(); };
+  qs("#ls").onchange = e => { listState.sort = e.target.value; fill(); };
+  qs("#lpager").onclick = e => { const b = e.target.closest("[data-p]"); if (b) { listState.page = +b.dataset.p; fill(); scrollTo({ top: 0 }); } };
+}
+
+/* ======================= Pick Ups ======================= */
+function slotsFor(deadline) {
+  const days = []; const now = new Date();
+  for (let i = 0; i < 10; i++) {
+    const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + i);
+    if (d.getDay() === 0 || d.getTime() > deadline) continue;
+    const times = [];
+    for (let h = 9; h < 18; h++) for (const m of [0, 30]) { const t = new Date(d); t.setHours(h, m); if (t > now && t.getTime() <= deadline) times.push(t.getTime()); }
+    if (times.length) days.push({ d: d.getTime(), times });
+  }
+  return days;
+}
+function pickups() {
+  const all = Orders.list();
+  const awaiting = all.filter(w => w.status === "awaiting");
+  const scheduled = all.filter(w => w.status === "scheduled").length;
+  if (!awaiting.length) {
+    view.innerHTML = `<div class="acc-head"><h1>Pick Ups</h1></div>` + emptyState("You don't have any wins to pick up") +
+      (scheduled ? `<p style="text-align:center">You have ${scheduled} item(s) with a scheduled pickup. <a href="#appointments">View appointments</a></p>` : "");
+    return;
+  }
+  const byLoc = {}; awaiting.forEach(w => (byLoc[w.location] = byLoc[w.location] || []).push(w));
+  view.innerHTML = `<div class="acc-head"><div><h1>Pick Ups</h1><div class="count">${awaiting.length} item(s) ready for pickup</div></div></div>` +
+    Object.entries(byLoc).map(([loc, ws]) => {
+      const L = locById(loc);
+      const deadline = Math.min(...ws.map(w => Orders.deadline(w)));
+      const days = slotsFor(deadline);
+      return `<div class="panel" data-loc-group="${loc}">
+        <h2>${L.label}</h2><p class="sub">${L.address}, ${L.city}, ${L.state} ${L.zip} · ${L.hours}</p>
+        ${ws.map(w => { const left = Orders.deadline(w) - Date.now(); return `<label class="pick-item"><input type="checkbox" checked data-pick="${w.id}">
+          <span class="th">${thumb(w)}</span><span style="flex:1;min-width:0"><a href="item.html?id=${w.id}" style="color:var(--text)">${esc(w.title)}</a>
+          <div style="font-size:12px;color:${left < 2 * DAY ? "var(--red)" : "var(--muted)"}">Item #${w.id} · Pick up by ${dtFmt(Orders.deadline(w))}</div></span>
+          <span style="text-align:right;font-size:13px"><b>${fmt2(w.total)}</b><br><a href="#" data-cancel-item="${w.id}" style="font-size:12px">Cancel item</a></span></label>`; }).join("")}
+        <h3 style="font-size:15px;margin:16px 0 8px">Choose a day and time</h3>
+        ${days.length ? `<div class="slot-days">${days.map((d, i) => `<button type="button" data-day="${i}" class="${i ? "" : "sel"}">${new Date(d.d).toLocaleDateString("en-US", { weekday: "short" })}<br><b>${new Date(d.d).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</b></button>`).join("")}</div>
+          <div class="slots" data-slots></div>
+          <button class="btn btn-primary btn-block" data-schedule="${loc}" style="margin-top:14px">Schedule Pick Up</button>`
+          : `<div class="notice">No pickup times are available before the deadline. Please contact us.</div>`}
+      </div>`;
+    }).join("");
+  qsa("[data-loc-group]").forEach(g => {
+    const loc = g.dataset.locGroup;
+    const ws = awaiting.filter(w => w.location === loc);
+    const days = slotsFor(Math.min(...ws.map(w => Orders.deadline(w))));
+    let day = 0, slot = null;
+    const drawSlots = () => {
+      const box = qs("[data-slots]", g); if (!box) return;
+      box.innerHTML = days[day].times.map(t => `<button type="button" data-t="${t}" class="${t === slot ? "sel" : ""}">${new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</button>`).join("");
+    };
+    if (days.length) drawSlots();
+    g.addEventListener("click", e => {
+      const db = e.target.closest("[data-day]");
+      if (db) { day = +db.dataset.day; slot = null; qsa("[data-day]", g).forEach(x => x.classList.toggle("sel", x === db)); drawSlots(); }
+      const tb = e.target.closest("[data-t]");
+      if (tb) { slot = +tb.dataset.t; drawSlots(); }
+      if (e.target.closest("[data-schedule]")) {
+        const items = qsa("[data-pick]:checked", g).map(c => +c.dataset.pick);
+        if (!slot) return toast("Please choose a time", "error");
+        try { Appts.create(loc, slot, items); toast("Pickup scheduled!"); location.hash = "appointments"; } catch (er) { toast(er.message, "error"); }
+      }
+      const cb = e.target.closest("[data-cancel-item]");
+      if (cb) {
+        e.preventDefault();
+        const w = Orders.wins()[+cb.dataset.cancelItem];
+        if (!confirm(`Cancel "${w.title}"?\n\nYou'll be refunded ${fmt2(w.total)}, and a relisting fee of ${fmt2(Fees.relisting(w.price))} will be added to your account.`)) return;
+        try { Orders.cancel(w.id); toast("Item canceled and refunded"); route(); } catch (er) { toast(er.message, "error"); }
+      }
+    });
+  });
+}
+
+/* ======================= Appointments ======================= */
+const AP_STATUS = { scheduled: ["Scheduled", "#2c4fb5"], complete: ["Complete", "#1d7a3b"], canceled: ["Canceled", "var(--red-dark)"], missed: ["Missed", "var(--red-dark)"] };
+function appointments() {
+  const ap = Appts.list().slice().sort((a, b) => b.time - a.time);
+  view.innerHTML = `<div class="acc-head"><div><h1>Appointments</h1><div class="count">${ap.length} Appointment${ap.length === 1 ? "" : "s"}</div></div></div>` +
+    (ap.length ? `<div class="rc-grid">${ap.map(a => { const L = locById(a.loc); const [st, c] = AP_STATUS[a.status]; return `<div class="rc">
+      <h3>${dtFmt(a.time)}</h3>
+      <div class="ln" style="margin-top:6px"><span>Status:</span><span style="color:${c};font-weight:600">${st}</span></div>
+      <div class="ln"><span>Location:</span><span>${L.city}</span></div>
+      <div class="ln"><span>Address:</span><span>${L.address}</span></div>
+      <div class="ln"><span>${a.status === "canceled" ? "Canceled items" : "Pick ups"}:</span><span>${a.items.length}</span></div>
+      <button class="btn btn-primary btn-block btn-sm" data-ap="${a.id}">View Details</button></div>`; }).join("")}</div>`
+      : emptyState("You don't have any appointments"));
+  qsa("[data-ap]").forEach(b => b.onclick = () => apptModal(b.dataset.ap));
+}
+function apptModal(id) {
+  const a = Appts.list().find(x => x.id === id); const L = locById(a.loc); const wins = Orders.wins();
+  const m = modal(`<h2 style="margin-top:0">Appointment — ${dtFmt(a.time)}</h2>
+    <p style="margin:0 0 10px">${L.label} · ${L.address}, ${L.city}, ${L.state} ${L.zip}<br>Status: <b>${AP_STATUS[a.status][0]}</b></p>
+    ${a.items.map(i => { const w = wins[i] || { title: "Item #" + i }; return `<div class="pick-item"><span class="th">${thumb(w)}</span><span style="flex:1">${esc(w.title)}<div style="font-size:12px;color:var(--muted)">Item #${i}</div></span></div>`; }).join("")}
+    ${a.status === "scheduled" ? `<div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn btn-outline" id="ics" style="text-transform:none">📅 Add to calendar</button><button class="btn btn-primary" id="apCancel" style="text-transform:none">Cancel appointment</button></div>
+      <p style="font-size:12px;color:var(--muted)">When you arrive, check in at the pickup area and our team will bring your items to your vehicle.</p>` : ""}`);
+  const c = qs("#apCancel", m);
+  if (c) c.onclick = () => { if (confirm("Cancel this appointment? Your items will go back to Pick Ups.")) { Appts.cancel(a.id); m.remove(); toast("Appointment canceled"); route(); } };
+  const ics = qs("#ics", m);
+  if (ics) ics.onclick = () => {
+    const f = t => new Date(t).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+    const body = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//NJBids//EN", "BEGIN:VEVENT", "UID:" + a.id + "@" + SITE.domain, "DTSTAMP:" + f(Date.now()),
+      "DTSTART:" + f(a.time), "DTEND:" + f(a.time + 1800000), "SUMMARY:NJBids pickup (" + a.items.length + " items)", "LOCATION:" + `${L.address}, ${L.city}, ${L.state} ${L.zip}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+    const url = URL.createObjectURL(new Blob([body], { type: "text/calendar" }));
+    const link = document.createElement("a"); link.href = url; link.download = "njbids-pickup.ics"; link.click(); URL.revokeObjectURL(url);
   };
 }
-const totalOf = i => { const sub = i.bid * (1 + SITE.buyerPremium) + SITE.lotFee; return { sub, tax: sub * SITE.salesTax, total: sub * (1 + SITE.salesTax) }; };
 
-function itemsTable(list, empty, mode) {
-  if (!list.length) return `<div class="panel empty"><div style="font-size:40px">📭</div><p>${empty}</p><a class="btn btn-primary" href="search.html">Browse Auctions</a></div>`;
-  const u = me();
-  return `<div class="panel" style="overflow-x:auto"><table class="table"><thead><tr><th></th><th>Item</th><th>Current Bid</th><th class="hide-sm">Your Max</th><th>${mode === "ended" ? "Ended" : "Time Left"}</th><th>Status</th></tr></thead><tbody>
-  ${list.map(i => {
-    const cat = catById(i.category);
-    const st = i.leader === u.email ? (i.endsAt > Date.now() ? '<span class="status win">Winning</span>' : '<span class="status win">Won</span>')
-      : i.leader === "other" ? (i.endsAt > Date.now() ? '<span class="status out">Outbid</span>' : '<span class="status out">Lost</span>') : '<span class="status pend">No bid</span>';
-    return `<tr><td><div class="thumb" style="background:${cat.bg}">${i.icon}</div></td>
-      <td><a href="item.html?id=${i.id}" style="color:var(--text)">${esc(i.title)}</a><div style="font-size:11px;color:var(--muted)">Lot #${i.id} · ${locById(i.location).label}</div></td>
-      <td><b>${fmt(i.bid)}</b></td><td class="hide-sm">${i.max && i.leader === u.email ? fmt(i.max) : "—"}</td>
-      <td>${mode === "ended" ? new Date(i.endsAt).toLocaleDateString() : `<span class="timer" data-ends="${i.endsAt}">${timeLeft(i.endsAt)}</span>`}</td>
-      <td>${st}</td></tr>`;
-  }).join("")}</tbody></table></div>`;
+/* ======================= Receipts ======================= */
+const RC_TYPE = { purchase: "Purchases", fees: "Fees", refund: "Refunded items" };
+function receipts() {
+  const r = Receipts.all();
+  view.innerHTML = `<div class="acc-head"><div><h1>Receipts</h1><div class="count">${r.length} Receipt${r.length === 1 ? "" : "s"}</div></div></div>` +
+    (r.length ? `<div class="rc-grid">${r.map(x => `<div class="rc">
+      <h3>${dtFmt(x.time)}</h3><div class="sub2">${locById(x.location)?.city || ""} | #${x.id}${x.type === "refund" ? ' <span class="chip green">Refund</span>' : ""}</div>
+      <div class="ln"><span># of ${RC_TYPE[x.type]}</span><b>${x.count}</b></div>
+      <div class="ln"><span>Subtotal:</span><span class="v">${fmt2(x.subtotal)}</span></div>
+      <div class="ln"><span>Buyer Premium:</span><span class="v">${fmt2(x.premium)}</span></div>
+      ${x.lotFees ? `<div class="ln"><span>Lot Fees:</span><span class="v">${fmt2(x.lotFees)}</span></div>` : ""}
+      <div class="ln"><span>Tax:</span><span class="v">${fmt2(x.tax)}</span></div>
+      <div class="ln b"><span>Total:</span><span class="v">${fmt2(x.total)}</span></div>
+      <button class="btn btn-primary btn-block btn-sm" data-rc="${x.id}">View Details</button></div>`).join("")}</div>`
+      : emptyState("You don't have any receipts yet"));
+  qsa("[data-rc]").forEach(b => b.onclick = () => receiptModal(b.dataset.rc));
+}
+function receiptModal(id) {
+  const x = Receipts.get(id); if (!x) return toast("Receipt not found", "error");
+  const wins = Orders.wins(); const fees = Fees.all(); const L = locById(x.location) || {};
+  const lines = x.type === "fees"
+    ? x.fees.map(fid => { const f = fees.find(y => y.id === fid) || {}; return `<tr><td>${esc(f.type || "Fee")}<div style="font-size:11px;color:var(--muted)">Inventory #${f.inv || ""}</div></td><td style="text-align:right">${fmt2(f.amount || 0)}</td></tr>`; }).join("")
+    : x.items.map(i => { const w = wins[i] || {}; return `<tr><td>${esc(w.title || "Item #" + i)}<div style="font-size:11px;color:var(--muted)">Item #${i}</div></td><td style="text-align:right">${fmt2((x.type === "refund" ? -1 : 1) * (w.price || 0))}</td></tr>`; }).join("");
+  const m = modal(`<div id="printArea"><h2 style="margin-top:0">${SITE.name} ${x.type === "refund" ? "Refund" : "Receipt"} #${x.id}</h2>
+    <p style="margin:0 0 10px;font-size:14px">${dtFmt(x.time)} · ${L.label || ""}<br>${esc(me().firstName)} ${esc(me().lastName)} · ${esc(me().email)}<br>Payment: ${esc(x.card || "—")}</p>
+    <table class="table"><thead><tr><th>Description</th><th style="text-align:right">Amount</th></tr></thead><tbody>${lines}</tbody></table>
+    <div class="rc" style="border:0;padding:10px 0 0">
+      <div class="ln"><span>Subtotal</span><span>${fmt2(x.subtotal)}</span></div><div class="ln"><span>Buyer Premium</span><span>${fmt2(x.premium)}</span></div>
+      ${x.lotFees ? `<div class="ln"><span>Lot Fees</span><span>${fmt2(x.lotFees)}</span></div>` : ""}
+      <div class="ln"><span>Tax</span><span>${fmt2(x.tax)}</span></div><div class="ln b"><span>Total</span><span>${fmt2(x.total)}</span></div></div></div>
+    <button class="btn btn-outline" id="prt" style="margin-top:12px;text-transform:none">🖨 Print</button>`);
+  qs("#prt", m).onclick = () => { const w = open("", "_blank"); w.document.write(`<html><head><title>Receipt #${x.id}</title><style>body{font-family:Arial;padding:30px}table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left}.ln{display:flex;justify-content:space-between}.b{font-weight:bold}</style></head><body>${qs("#printArea", m).innerHTML}<script>print()<\/script></body></html>`); w.document.close(); };
 }
 
-/* ---------- Views ---------- */
-const VIEWS = {
-  active() {
-    const b = buckets();
-    return `<h1>My Auctions</h1>
-    <div class="kpis">
-      <div class="kpi"><small>Active</small><b>${b.active.length}</b></div>
-      <div class="kpi"><small>Winning</small><b style="color:#1d7a3b">${b.winning.length}</b></div>
-      <div class="kpi"><small>Outbid</small><b style="color:var(--red)">${b.outbid.length}</b></div>
-      <div class="kpi"><small>Watchlist</small><b>${b.watchlist.length}</b></div>
+/* ======================= Purchases ======================= */
+function purchases() {
+  const list = Orders.list().filter(w => w.receipt);
+  const elig = new Set(Returns.eligible().map(w => w.id));
+  view.innerHTML = `<div class="acc-head"><div><h1>Purchases</h1><div class="count">${list.length} Purchase${list.length === 1 ? "" : "s"}</div></div></div>` +
+    (list.length ? list.map(w => { const [st, c] = WIN_STATUS[w.status]; return `<div class="purchase">
+      <div class="th">${thumb(w)}</div>
+      <div class="mid"><div style="font-size:14px">Item # ${w.id} <span class="chip ${c}">${st}</span></div><a href="item.html?id=${w.id}">${esc(w.title)}</a>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">Winning bid ${fmt2(w.price)} · Total ${fmt2(w.total)}</div>
+        <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">
+          ${w.status === "awaiting" ? '<a class="btn btn-sm btn-primary" href="#pickups" style="text-transform:none">Schedule pickup</a>' : ""}
+          ${elig.has(w.id) ? `<button class="btn btn-sm btn-outline" data-return="${w.id}" style="text-transform:none">Return item</button>` : ""}
+        </div></div>
+      <div class="right">Purchase Receipt: <a href="#" data-rc="${w.receipt}" style="font-weight:600">#${w.receipt}</a><br><b>Purchased</b> ${dFmt(w.purchasedAt || w.endedAt)}</div></div>`; }).join("")
+      : emptyState("You don't have any purchases yet"));
+  qsa("[data-rc]").forEach(b => b.onclick = e => { e.preventDefault(); receiptModal(b.dataset.rc); });
+  qsa("[data-return]").forEach(b => b.onclick = () => returnModal(+b.dataset.return));
+}
+
+/* ======================= Returns ======================= */
+function returnModal(preselect) {
+  const elig = Returns.eligible();
+  if (!elig.length) return toast("You have no items eligible for return.", "error");
+  const m = modal(`<h2 style="margin-top:0">Start a return</h2>
+    <p style="font-size:13px;color:var(--muted);margin-top:0">Items can be returned within ${SITE.returnDays} days of pickup. Bring the item with all its parts to your pickup location.</p>
+    <form id="rf"><div class="field"><label>Item</label><select id="ri">${elig.map(w => `<option value="${w.id}" ${w.id === preselect ? "selected" : ""}>#${w.id} — ${esc(w.title)}</option>`).join("")}</select></div>
+    <div class="field"><label>Reason</label><select id="rr"><option>Item not as described</option><option>Missing parts</option><option>Damaged</option><option>Doesn't work</option><option>Changed my mind</option></select></div>
+    <div class="field"><label>Details</label><textarea id="rn" placeholder="Tell us what happened"></textarea></div>
+    <button class="btn btn-primary btn-block">Submit Return</button></form>`, "modal-sm");
+  qs("#rf", m).onsubmit = e => {
+    e.preventDefault();
+    try { Returns.request(+qs("#ri", m).value, qs("#rr", m).value, qs("#rn", m).value.trim()); m.remove(); toast("Return request submitted"); location.hash === "#returns" ? route() : (location.hash = "returns"); }
+    catch (er) { toast(er.message, "error"); }
+  };
+}
+function returns() {
+  const r = Returns.list(); const wins = Orders.wins(); const canStart = Returns.eligible().length;
+  const ST = { pending: ["Pending review", "amber"], approved: ["Approved — refunded", "green"], denied: ["Denied", "red"] };
+  view.innerHTML = `<div class="acc-head"><div><h1>Returns</h1>${r.length ? `<div class="count">${r.length} Return${r.length === 1 ? "" : "s"}</div>` : ""}</div>
+    ${canStart && r.length ? '<button class="btn btn-primary" id="startRet" style="text-transform:none">Start a return</button>' : ""}</div>` +
+    (r.length ? r.map(x => { const w = wins[x.itemId] || { title: "Item #" + x.itemId }; const [st, c] = ST[x.status]; return `<div class="purchase">
+      <div class="th">${thumb(w)}</div>
+      <div class="mid"><div style="font-size:14px">Item # ${x.itemId} <span class="chip ${c}">${st}</span></div><b>${esc(w.title)}</b>
+        <div style="font-size:13px;margin-top:4px">Reason: ${esc(x.reason)}${x.note ? " — " + esc(x.note) : ""}</div>
+        ${x.status === "denied" && x.note ? "" : ""}</div>
+      <div class="right">Requested<br><b>${dFmt(x.created)}</b>${x.status === "approved" && w.total ? `<br>Refund ${fmt2(w.total)}` : ""}</div></div>`; }).join("")
+      : emptyState("You don't have any returns") + (canStart ? '<p style="text-align:center"><button class="btn btn-outline" id="startRet" style="text-transform:none">Start a return</button></p>' : ""));
+  const s = qs("#startRet"); if (s) s.onclick = () => returnModal();
+}
+
+/* ======================= Fees ======================= */
+const feeState = { tab: "due", pages: {} };
+function fees() {
+  const all = Fees.all(); const due = Fees.due(); const total = Fees.dueTotal();
+  const poor = due.length > 0;
+  const list = all.filter(f => f.status === feeState.tab);
+  const byLoc = {}; list.forEach(f => (byLoc[f.location] = byLoc[f.location] || []).push(f));
+  view.innerHTML = `<div class="acc-head"><h1>Fees</h1></div>
+    <div class="fees-top">
+      <div class="standing"><div class="ic">${poor ? "⚠️" : "✅"}</div><div>
+        <b>${poor ? "You're in poor standing." : "You're in good standing."}</b>
+        <p>${poor ? "You need to pay your due fees before you can bid again. You can keep your account in good standing by picking up the items you win." : "Thanks for picking up your items on time. Keep it up to avoid fees."}</p>
+        <a href="info.html#fees" style="font-weight:600;text-decoration:none">Learn about fees →</a></div></div>
+      <div class="fee-boxes"><div class="fee-box ${poor ? "" : "ok"}">${poor ? "⛔" : "✔"}<b>${all.length}</b>TOTAL FEES</div><div class="fee-box ${poor ? "" : "ok"}">${poor ? "⛔" : "✔"}<b>${fmt2(total)}</b>DUE</div></div>
     </div>
-    <h1 style="font-size:15px">Active Bids</h1>${itemsTable(b.active, "You have no active bids.")}`;
-  },
-  outbid() { return `<h1>Outbid</h1>` + itemsTable(buckets().outbid, "You haven't been outbid on anything. Nice!"); },
-  winning() { return `<h1>Winning</h1>` + itemsTable(buckets().winning, "You're not currently winning any auctions."); },
-  won() { return `<h1>Won</h1>` + itemsTable(buckets().won, "No won items yet. Auctions you win appear here after they close.", "ended"); },
-  lost() { return `<h1>Lost</h1>` + itemsTable(buckets().lost, "No lost auctions.", "ended"); },
-  watchlist() {
-    const l = buckets().watchlist;
-    return `<h1>Watchlist</h1>` + (l.length ? `<div class="grid">${l.map(itemCard).join("")}</div>`
-      : `<div class="panel empty"><div style="font-size:40px">♡</div><p>Tap the heart on any item to add it to your watchlist.</p><a class="btn btn-primary" href="search.html">Browse Auctions</a></div>`);
-  },
-  pickups() {
-    const won = buckets().won; const picked = Store.get("picked", []);
-    const ready = won.filter(i => !picked.includes(i.id));
-    const appts = Store.get("appts", []);
-    return `<h1>Pick Ups</h1>
-    <div class="panel"><h2>Items ready for pickup</h2><p class="sub">Schedule a pickup within 7 days of winning.</p>
-      ${ready.length ? ready.map(i => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px"><span>${i.icon} ${esc(i.title)}</span><span>${locById(i.location).label}</span></div>`).join("") + `<a class="btn btn-primary" style="margin-top:14px" href="#appointments">Schedule Pickup</a>`
-        : `<p style="color:var(--muted);font-size:14px">No items waiting for pickup.</p>`}
-    </div>
-    <div class="panel"><h2>Upcoming appointments</h2><p class="sub">${appts.length ? "" : "None scheduled."}</p>${apptList(appts)}</div>`;
-  },
-  appointments() {
-    const appts = Store.get("appts", []);
-    const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() + i + 1); return d; }).filter(d => d.getDay() !== 0);
-    const times = ["9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM"];
-    return `<h1>Appointments</h1>
-    <div class="panel"><h2>Book a pickup appointment</h2><p class="sub">Choose a location, day and time.</p>
-      <div class="row row-2"><div class="field"><label>Location</label><select id="apLoc">${LOCATIONS.map(l => `<option value="${l.id}" ${l.id === App.location() ? "selected" : ""}>${l.label} — ${l.address}</option>`).join("")}</select></div>
-      <div class="field"><label>Day</label><select id="apDay">${days.map(d => `<option value="${d.toDateString()}">${d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</option>`).join("")}</select></div></div>
-      <div class="slots" id="slots">${times.map(t => `<button type="button" data-slot="${t}">${t}</button>`).join("")}</div>
-      <button class="btn btn-primary btn-block" id="book" style="margin-top:14px">Confirm Appointment</button>
-    </div>
-    <div class="panel"><h2>Your appointments</h2><p class="sub">${appts.length ? "" : "None scheduled."}</p>${apptList(appts)}</div>`;
-  },
-  receipts() {
-    const won = buckets().won;
-    return `<h1>Receipts</h1>` + (won.length ? `<div class="panel" style="overflow-x:auto"><table class="table"><thead><tr><th>Lot</th><th>Item</th><th>Bid</th><th class="hide-sm">Premium + Fee</th><th class="hide-sm">Tax</th><th>Total</th></tr></thead><tbody>
-      ${won.map(i => { const t = totalOf(i); return `<tr><td>#${i.id}</td><td>${esc(i.title)}</td><td>${fmt2(i.bid)}</td><td class="hide-sm">${fmt2(t.sub - i.bid)}</td><td class="hide-sm">${fmt2(t.tax)}</td><td><b>${fmt2(t.total)}</b></td></tr>`; }).join("")}
-      </tbody></table><button class="btn btn-outline btn-sm" onclick="print()" style="margin-top:12px">Print</button></div>`
-      : `<div class="panel empty"><p>No receipts yet.</p></div>`);
-  },
-  purchases() {
-    const won = buckets().won; const saved = won.reduce((s, i) => s + (i.retail - totalOf(i).total), 0);
-    return `<h1>Purchases</h1>
-    <div class="kpis"><div class="kpi"><small>Items won</small><b>${won.length}</b></div><div class="kpi"><small>Total spent</small><b>${fmt2(won.reduce((s, i) => s + totalOf(i).total, 0))}</b></div>
-    <div class="kpi"><small>Retail value</small><b>${fmt(won.reduce((s, i) => s + i.retail, 0))}</b></div><div class="kpi"><small>You saved</small><b style="color:#1d7a3b">${fmt2(Math.max(0, saved))}</b></div></div>`
-      + itemsTable(won, "No purchases yet.", "ended");
-  },
-  returns() {
-    const won = buckets().won; const rets = Store.get("returns", []);
-    return `<h1>Returns</h1>
-    <div class="panel"><h2>Request a return</h2><p class="sub">Eligible items may be returned within 7 days of pickup for a full refund.</p>
-      ${won.length ? `<form id="retForm"><div class="field"><label>Item</label><select id="retItem">${won.map(i => `<option value="${i.id}">#${i.id} — ${esc(i.title)}</option>`).join("")}</select></div>
-      <div class="field"><label>Reason</label><select id="retReason"><option>Item not as described</option><option>Missing parts</option><option>Damaged</option><option>Doesn't work</option><option>Changed my mind</option></select></div>
-      <div class="field"><label>Details</label><textarea id="retNote"></textarea></div><button class="btn btn-primary">Submit Return</button></form>`
-        : `<p style="color:var(--muted);font-size:14px">You have no purchases eligible for return.</p>`}</div>
-    <div class="panel"><h2>Return history</h2><p class="sub">${rets.length ? "" : "No returns."}</p>
-      ${rets.map(r => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px"><span>#${r.id} — ${esc(r.reason)}</span><span class="status pend">Pending</span></div>`).join("")}</div>`;
-  },
-  fees() {
-    return `<h1>Fees</h1><div class="panel"><h2>Fee schedule</h2><p class="sub">Fees added to every winning bid.</p>
-    <table class="spec"><tr><td>Buyer premium</td><td>${Math.round(SITE.buyerPremium * 100)}% of winning bid</td></tr>
-    <tr><td>Lot fee</td><td>${fmt2(SITE.lotFee)} per item</td></tr><tr><td>Sales tax</td><td>${(SITE.salesTax * 100).toFixed(3)}% (NJ)</td></tr>
-    <tr><td>Missed pickup</td><td>Items not collected within 7 days are forfeited</td></tr></table>
-    <h2 style="margin-top:20px">Example</h2><p style="font-size:14px">Winning bid $20.00 + premium ${fmt2(20 * SITE.buyerPremium)} + lot fee ${fmt2(SITE.lotFee)} + tax = <b>${fmt2((20 * (1 + SITE.buyerPremium) + SITE.lotFee) * (1 + SITE.salesTax))}</b></p></div>`;
-  },
-  profile() {
-    const u = me();
-    return `<h1>Profile Details</h1>
-    <form class="panel" id="pForm"><h2>Update Personal Info</h2><p class="sub">Change your name or address</p>
+    <div class="pills">${[["due", "Due"], ["waived", "Waived"], ["paid", "Paid"]].map(([k, t]) => `<button data-ft="${k}" class="${feeState.tab === k ? "active" : ""}">${t}</button>`).join("")}</div>
+    ${list.length ? Object.entries(byLoc).map(([loc, fs]) => {
+      const PER = 5, pages = Math.ceil(fs.length / PER), p = Math.min(feeState.pages[loc] || 1, pages);
+      const sum = round2(fs.reduce((s, f) => s + f.amount, 0));
+      return `<div class="fee-loc" data-floc="${loc}">
+        <div style="display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+          <div><h2 style="margin:0;font-size:19px">${locById(loc)?.label || loc}</h2>
+          ${feeState.tab === "due" ? `<b style="font-size:15px">Current Fees Due</b><div style="font-size:14.5px">It looks like you have some fees from canceled items. Pay the fees below and you can get back to bidding.</div>` : ""}</div>
+          ${feeState.tab === "due" ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-outline hidden" data-pay-sel style="text-transform:none"></button><button class="btn btn-primary btn-lg" data-pay-all>Pay Total ${fmt2(sum)}</button></div>` : ""}
+        </div>
+        ${fs.slice((p - 1) * PER, p * PER).map(f => `<div class="fee-row ${f.status}">
+          <div>${f.status === "due" ? `<input type="checkbox" data-fsel="${f.id}" aria-label="Select fee">` : ""}</div>
+          <div><b>Amount</b>${fmt2(f.amount)}</div><div><b>Issued</b>${new Date(f.issued).toLocaleDateString("en-US", { month: "short", day: "2-digit" })}</div>
+          <div><b>Fee Type</b>${esc(f.type)}</div><div><b>Inventory Number</b>${f.inv}</div>
+          <div><b><span class="dot ${f.status === "paid" ? "g" : f.status === "waived" ? "gr" : ""}"></span>Status</b>${f.status === "due" ? "Unpaid" : f.status === "paid" ? "Paid" : "Waived"}</div>
+          <div>${f.status === "due" ? `<button class="btn btn-outline btn-sm" data-pay="${f.id}">Pay ${fmt2(f.amount)}</button>` : `<span style="font-size:12px;color:var(--muted)">${f.status === "paid" ? "Paid " + new Date(f.paidAt).toLocaleDateString() : "Waived"}</span>`}</div>
+        </div>`).join("")}
+        <div style="text-align:center;font-size:13px"><b>Showing</b> ${(p - 1) * PER + 1} - ${Math.min(p * PER, fs.length)} of ${fs.length}</div>
+        ${pages > 1 ? `<div class="pager" style="margin:6px 0 0">${[...Array(pages)].map((_, i) => `<button data-fp="${i + 1}" class="${i + 1 === p ? "active" : ""}">${i + 1}</button>`).join("")}</div>` : ""}
+      </div>`; }).join("")
+      : emptyState(feeState.tab === "due" ? "You don't have any fees due" : feeState.tab === "paid" ? "You don't have any paid fees" : "You don't have any waived fees", true, false)}
+    <div class="good-know" style="margin-top:16px"><div>
+      <b>Good to know</b><div>When your account is in good standing, we can often waive fees. Here's how to keep it that way:</div>
+      <h4>Pick up what you win</h4><div>Schedule your pickup within ${SITE.pickupDays} days of winning. Canceling a won item adds a relisting fee of ${Math.round(SITE.relistingFeeRate * 100)}% of the bid (minimum ${fmt2(SITE.relistingFeeMin)}).</div>
+      <h4>Return only when needed</h4><div>Returns are accepted within ${SITE.returnDays} days of pickup. Returning items too often may affect your account.</div>
+      <h4>Bid responsibly</h4><div>Only bid on items you plan to buy. Sellers may never bid on their own items.</div>
+    </div><div class="art"><span style="font-size:13px;letter-spacing:2px">NJBIDS</span><b>Understanding<br>fees</b><span style="margin-top:10px">Keep your account in good standing</span>
+      <a class="btn btn-outline" href="info.html#fees" style="margin-top:14px;background:#fff;align-self:flex-start;text-transform:none">Learn more</a></div></div>`;
+  qsa("[data-ft]").forEach(b => b.onclick = () => { feeState.tab = b.dataset.ft; fees(); });
+  qsa("[data-floc]").forEach(g => {
+    const loc = g.dataset.floc;
+    qsa("[data-fp]", g).forEach(b => b.onclick = () => { feeState.pages[loc] = +b.dataset.fp; fees(); });
+    const sel = qs("[data-pay-sel]", g);
+    qsa("[data-fsel]", g).forEach(c => c.onchange = () => {
+      const ids = qsa("[data-fsel]:checked", g).map(x => x.dataset.fsel);
+      const amt = round2(Fees.due().filter(f => ids.includes(f.id)).reduce((s, f) => s + f.amount, 0));
+      sel.classList.toggle("hidden", !ids.length); sel.textContent = `Pay selected ${fmt2(amt)}`;
+    });
+    if (sel) sel.onclick = () => payFees(qsa("[data-fsel]:checked", g).map(x => x.dataset.fsel));
+    const pa = qs("[data-pay-all]", g); if (pa) pa.onclick = () => payFees(Fees.due().filter(f => f.location === loc).map(f => f.id));
+    qsa("[data-pay]", g).forEach(b => b.onclick = () => payFees([b.dataset.pay]));
+  });
+}
+function payFees(ids) {
+  const card = Wallet.default();
+  if (!card) { modal(`<h2 style="margin-top:0">Add a card first</h2><p>You need a card in your wallet to pay fees.</p><a class="btn btn-primary" href="#wallet">Go to Wallet</a>`, "modal-sm"); return; }
+  const amt = round2(Fees.due().filter(f => ids.includes(f.id)).reduce((s, f) => s + f.amount, 0));
+  if (!confirm(`Pay ${fmt2(amt)} + tax with ${Wallet.label(card)}?`)) return;
+  try { const t = Fees.pay(ids); toast(`Payment of ${fmt2(t)} complete. Thank you!`); route(); } catch (er) { toast(er.message, "error"); }
+}
+
+/* ======================= Profile ======================= */
+function profile() {
+  const u = me();
+  view.innerHTML = `<div class="acc-head"><h1>Profile Details</h1></div>
+    <form class="panel" id="pForm"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><h2>Update Personal Info</h2><p class="sub">Change your name or address</p></div>
+      <a href="info.html#terms" target="_blank" style="font-weight:700;font-size:13px;text-decoration:none">↗ VIEW TERMS OF SERVICE</a></div>
       <div class="row row-3"><div class="field"><label>First Name</label><input id="firstName" value="${esc(u.firstName)}"></div>
         <div class="field"><label>Last Name</label><input id="lastName" value="${esc(u.lastName)}"></div>
         <div class="field"><label>Birthdate</label><input id="birthday" type="date" value="${esc(u.birthday)}"></div></div>
-      <div class="row row-21"><div class="field"><label>Address</label><input id="address" placeholder="ex. 123 Main St" value="${esc(u.address)}"></div>
+      <div class="row row-21"><div class="field"><label>Address</label><div class="pw-wrap"><input id="address" placeholder="ex. 123 Main St" value="${esc(u.address)}"><button type="button" id="clrAddr" aria-label="Clear address">✕</button></div></div>
         <div class="field"><label>Apt #, Unit #, Suite #, etc...</label><input id="apt" placeholder="ex. Suite 204" value="${esc(u.apt)}"></div></div>
       <div class="row row-3"><div class="field"><label>City</label><input id="city" placeholder="ex. Cherry Hill" value="${esc(u.city)}"></div>
         <div class="field"><label>State</label><select id="state"><option value="">ex. NJ</option>${STATES.map(s => `<option ${u.state === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
@@ -151,145 +359,171 @@ const VIEWS = {
     <div class="row row-2">
       <div class="panel"><h2>Update Phone Number</h2><p class="sub">Change and re-verify your phone number</p>
         <div class="field"><label>Phone</label><div style="display:flex;gap:10px;align-items:center"><input id="phone" type="tel" value="${esc(u.phone)}" readonly><a href="#" id="editPhone" style="font-size:12px;font-weight:600">Edit</a></div></div></div>
-      <div class="panel"><h2>Update Email</h2><p class="sub">To change your email, please <a href="#" data-help>submit a ticket</a> to our help desk.</p>
+      <div class="panel"><h2>Update Email</h2><p class="sub">To change your email, please <a href="#" data-help>submit a ticket</a> to customer service.</p>
         ${u.verified ? "" : `<a href="#" id="resend" style="font-size:12px;font-weight:700;text-decoration:none">✉ RESEND VERIFICATION EMAIL</a>`}
         <div class="field" style="margin-top:12px"><label>Email</label><input value="${esc(u.email)}" readonly></div></div>
     </div>
     <div class="panel"><h2>Your Favorite Categories</h2><p class="sub">Select one or more options. This information will help us tailor offers for you.</p>
-      <div class="cats">${CATEGORIES.map(c => `<label class="cat"><input type="checkbox" data-fav="${c.id}" ${u.categories.includes(c.id) ? "checked" : ""}><span class="ic" style="background:${c.bg}">${c.icon}</span>${c.name}</label>`).join("")}</div></div>
+      <div class="cats">${CATEGORIES.map(c => `<label class="cat"><input type="checkbox" data-fav="${c.id}" ${(u.categories || []).includes(c.id) ? "checked" : ""}><span class="ic" style="background:${c.bg}">${c.icon}</span>${c.name}</label>`).join("")}</div></div>
     <div class="panel"><h2 style="margin-bottom:14px">Your Preferred Shopping Location</h2>
       <div class="loc-picker"><div class="loc-list"><div style="margin-bottom:6px">Select one option</div>
         ${LOCATIONS.map(l => `<label><input type="radio" name="ploc" value="${l.id}" ${App.location() === l.id ? "checked" : ""}> ${l.label}</label>`).join("")}</div>
         <div class="map-box"><iframe id="map" title="Map" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe></div></div></div>
     <div class="panel"><h2>Delete My Account</h2><p class="sub">Click here to confirm you want to delete your account</p>
       <button class="btn btn-outline btn-block" id="delAcct" style="text-transform:none">Delete My Account</button></div>`;
-  },
-  rewards() { return `<h1>Rewards <span class="badge-soon" style="font-size:10px;vertical-align:middle">Coming soon</span></h1><div class="panel empty"><div style="font-size:44px">🎁</div><p>Earn points every time you win. Our rewards program is launching soon!</p></div>`; },
-  password() {
-    return `<h1>Change Password</h1><form class="panel" id="pwForm" style="max-width:480px"><h2>Update your password</h2><p class="sub">Use at least 8 characters with a letter and a number.</p>
-      <div class="field"><label>Current Password</label><input type="password" id="cur" autocomplete="current-password"></div>
-      <div class="field"><label>New Password</label><input type="password" id="n1" autocomplete="new-password"></div>
-      <div class="field"><label>Confirm New Password</label><input type="password" id="n2" autocomplete="new-password"></div>
-      <div class="err" id="pwErr"></div><button class="btn btn-dark btn-block">Update Password</button></form>`;
-  },
-  wallet() {
-    const cards = Store.get("cards_" + me().email, []);
-    return `<h1>Wallet</h1>
-    <div class="panel"><h2>Saved payment methods</h2><p class="sub">Winning items are charged to your default card.</p>
-      ${cards.length ? cards.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)">
-        <span>💳 <b>${c.brand}</b> •••• ${c.last4} <span style="color:var(--muted);font-size:12px">exp ${c.exp}</span> ${i === 0 ? '<span class="status win">Default</span>' : ""}</span>
-        <button class="btn btn-sm btn-outline" data-rmcard="${i}" style="text-transform:none">Remove</button></div>`).join("") : `<p style="color:var(--muted);font-size:14px">No cards saved. Add a card to start bidding.</p>`}</div>
-    <form class="panel" id="cardForm"><h2>Add a card</h2><p class="sub">Demo only — connect a payment processor (e.g. Stripe) before going live. Full card numbers are never stored.</p>
-      <div class="field"><label>Card Number</label><input id="cnum" inputmode="numeric" placeholder="1234 5678 9012 3456" maxlength="19" autocomplete="cc-number"></div>
-      <div class="row row-3"><div class="field"><label>Expiry (MM/YY)</label><input id="cexp" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp"></div>
-        <div class="field"><label>CVC</label><input id="ccvc" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div>
-        <div class="field"><label>Billing Zip</label><input id="czip" inputmode="numeric" maxlength="10"></div></div>
-      <div class="err" id="cErr"></div><button class="btn btn-dark btn-block">Save Card</button></form>`;
-  },
-  communication() {
-    const p = me().prefs;
-    const row = (k, t, d) => `<label class="check" style="justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)"><span><b>${t}</b><br><span style="font-size:12px;color:var(--muted)">${d}</span></span><input type="checkbox" data-pref="${k}" ${p[k] ? "checked" : ""}></label>`;
-    return `<h1>Communication Preferences</h1><div class="panel">
-      ${row("outbid", "Outbid alerts", "Email me when someone outbids me")}
-      ${row("won", "Auction won", "Email me when I win an item")}
-      ${row("newsletter", "Deals & newsletter", "Weekly highlights and promotions")}
-      ${row("sms", "Text messages", "SMS alerts for outbids and pickup reminders")}</div>`;
-  },
-  searches() {
-    const s = Store.get("searches", []);
-    return `<h1>Saved Searches</h1><div class="panel">${s.length ? s.map((x, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)">
-      <a href="${esc(x.url)}">${esc(x.name)}</a><button class="btn btn-sm btn-outline" data-rmsearch="${i}" style="text-transform:none">Delete</button></div>`).join("")
-      : `<p style="color:var(--muted);font-size:14px">No saved searches. Use “Save search” on the auctions page.</p>`}</div>`;
-  }
-};
-
-function apptList(appts) {
-  return appts.map((a, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px">
-    <span>📅 <b>${a.day}</b> at ${a.time} — ${locById(a.loc).label}</span><button class="btn btn-sm btn-outline" data-cancel="${i}" style="text-transform:none">Cancel</button></div>`).join("");
-}
-
-/* ---------- Router ---------- */
-function route() {
-  const key = location.hash.slice(1) || "profile";
-  const fn = VIEWS[key] || VIEWS.profile;
-  qs("#side").innerHTML = accountNavHTML(key);
-  view.innerHTML = fn();
-  document.title = (qs("h1", view)?.textContent || "My Account") + " — NJBids";
-  bind(key);
-  scrollTo({ top: 0 });
-}
-addEventListener("hashchange", route);
-
-function bind(key) {
-  const u = me();
-  if (key === "profile") {
-    const map = () => { const l = locById(App.location()); qs("#map").src = `https://maps.google.com/maps?q=${l.lat},${l.lng}&z=10&output=embed`; };
-    map();
-    qs("#pForm").onsubmit = e => {
-      e.preventDefault();
-      const v = id => qs("#" + id).value.trim();
-      if (!v("firstName") || !v("lastName")) return toast("First and last name are required", "error");
-      if (v("zip") && !/^\d{5}(-\d{4})?$/.test(v("zip"))) return toast("Please enter a valid zip code", "error");
-      Auth.update({ firstName: v("firstName"), lastName: v("lastName"), birthday: v("birthday"), address: v("address"), apt: v("apt"), city: v("city"), state: v("state"), zip: v("zip") });
-      toast("Personal info saved");
-    };
-    qs("#editPhone").onclick = e => {
-      e.preventDefault();
-      const p = prompt("Enter your new phone number:", u.phone || "");
-      if (p && p.replace(/\D/g, "").length >= 10) { Auth.update({ phone: p }); qs("#phone").value = p; toast("Phone updated — verification code sent"); }
-      else if (p) toast("Please enter a valid phone number", "error");
-    };
-    const r = qs("#resend"); if (r) r.onclick = e => { e.preventDefault(); toast("Verification email sent to " + u.email); };
-    qsa("[data-fav]").forEach(c => c.onchange = () => { Auth.update({ categories: qsa("[data-fav]:checked").map(x => x.dataset.fav) }); toast("Favorites saved"); });
-    qsa("[name=ploc]").forEach(r => r.onchange = () => { App.setLocation(r.value); map(); toast("Preferred location updated"); });
-    qs("#delAcct").onclick = () => {
-      if (prompt('Type DELETE to permanently delete your account.') === "DELETE") { Auth.remove(); location.href = "index.html"; }
-    };
-  }
-  if (key === "password") qs("#pwForm").onsubmit = async e => {
+  const map = () => { const l = locById(App.location()); qs("#map").src = `https://maps.google.com/maps?q=${l.lat},${l.lng}&z=10&output=embed`; };
+  map();
+  qs("#clrAddr").onclick = () => { qs("#address").value = ""; qs("#address").focus(); };
+  qs("#pForm").onsubmit = e => {
     e.preventDefault();
-    const err = m => qs("#pwErr").textContent = m;
+    const v = id => qs("#" + id).value.trim();
+    if (!v("firstName") || !v("lastName")) return toast("First and last name are required", "error");
+    if (v("zip") && !/^\d{5}(-\d{4})?$/.test(v("zip"))) return toast("Please enter a valid zip code", "error");
+    Auth.update({ firstName: v("firstName"), lastName: v("lastName"), birthday: v("birthday"), address: v("address"), apt: v("apt"), city: v("city"), state: v("state"), zip: v("zip") });
+    toast("Personal info saved");
+  };
+  qs("#editPhone").onclick = e => { e.preventDefault(); phoneModal(); };
+  const r = qs("#resend"); if (r) r.onclick = e => { e.preventDefault(); toast("Verification email sent to " + u.email); };
+  qsa("[data-fav]").forEach(c => c.onchange = () => { Auth.update({ categories: qsa("[data-fav]:checked").map(x => x.dataset.fav) }); toast("Favorites saved"); });
+  qsa("[name=ploc]").forEach(r => r.onchange = () => { App.setLocation(r.value); map(); toast("Preferred location updated"); });
+  qs("#delAcct").onclick = () => {
+    if (Orders.list().some(w => ["awaiting", "scheduled"].includes(w.status))) return toast("Please pick up or cancel your won items before deleting your account.", "error");
+    if (Fees.due().length) return toast("Please pay your due fees before deleting your account.", "error");
+    if (Auth.isAdmin()) return toast("The admin account can't be deleted here.", "error");
+    if (prompt("Type DELETE to permanently delete your account.") === "DELETE") { Auth.remove(); location.href = "index.html"; }
+  };
+}
+function phoneModal() {
+  let code = null;
+  const m = modal(`<h2 style="margin-top:0">Update phone number</h2>
+    <div class="field"><label>New phone number</label><input id="np" type="tel" placeholder="(555) 555-5555"></div>
+    <button class="btn btn-outline btn-block" id="sc" style="text-transform:none">Send code</button>
+    <div class="field hidden" id="cf" style="margin-top:12px"><label>Verification code</label><input id="nc" maxlength="6" inputmode="numeric"><div id="ch" style="font-size:11px;color:var(--muted);margin-top:4px"></div></div>
+    <button class="btn btn-primary btn-block hidden" id="vf" style="margin-top:6px;text-transform:none">Verify &amp; save</button>`, "modal-sm");
+  qs("#sc", m).onclick = () => {
+    if (qs("#np", m).value.replace(/\D/g, "").length !== 10) return toast("Enter a valid 10-digit phone number", "error");
+    code = String(Math.floor(100000 + Math.random() * 900000)); // Demo: send via SMS provider in production
+    qs("#cf", m).classList.remove("hidden"); qs("#vf", m).classList.remove("hidden"); qs("#ch", m).textContent = "Demo mode — your code is " + code;
+  };
+  qs("#vf", m).onclick = () => {
+    if (qs("#nc", m).value.trim() !== code) return toast("Incorrect code", "error");
+    Auth.update({ phone: qs("#np", m).value }); m.remove(); toast("Phone number verified and saved"); route();
+  };
+}
+
+/* ======================= Wallet ======================= */
+function wallet() {
+  const cards = Wallet.cards();
+  view.innerHTML = `<div class="acc-head" style="align-items:center"><h1>Wallet</h1><a href="#" id="addCard" style="font-weight:700;text-decoration:none">ADD A CARD</a></div>
+    ${U.get("walletBanner", true) ? `<div class="info-banner">ⓘ <span>Payments are processed securely. Add a card for faster checkout — your winning items are charged to your default card.</span><button id="dismiss" aria-label="Dismiss">×</button></div>` : ""}
+    ${cards.length ? cards.map((c, i) => `<div class="card-row"><div class="brand">${c.brand.toUpperCase()}</div>
+      <div style="flex:1"><b>${c.brand} •••• ${c.last4}</b> ${c.isDefault ? '<span class="chip green">Default</span>' : ""}<div style="font-size:12px;color:var(--muted)">Expires ${c.exp}${c.name ? " · " + esc(c.name) : ""}${c.zip ? " · " + esc(c.zip) : ""}</div></div>
+      ${c.isDefault ? "" : `<button class="btn btn-sm btn-outline" data-def="${i}" style="text-transform:none">Set default</button>`}
+      <button class="btn btn-sm btn-outline" data-rm="${i}" style="text-transform:none">Remove</button></div>`).join("")
+      : `<h3 style="font-size:18px">Click 'Add a Card' button to add your default payment</h3>`}`;
+  const d = qs("#dismiss"); if (d) d.onclick = () => { U.set("walletBanner", false); wallet(); };
+  qs("#addCard").onclick = e => { e.preventDefault(); cardModal(); };
+  qsa("[data-def]").forEach(b => b.onclick = () => { const c = Wallet.cards(); c.forEach((x, i) => x.isDefault = i === +b.dataset.def); U.set("cards", c); toast("Default card updated"); wallet(); });
+  qsa("[data-rm]").forEach(b => b.onclick = () => {
+    if (!confirm("Remove this card?")) return;
+    const c = Wallet.cards(); const [rm] = c.splice(+b.dataset.rm, 1); if (rm.isDefault && c[0]) c[0].isDefault = true;
+    U.set("cards", c); toast("Card removed"); wallet();
+  });
+}
+function cardModal() {
+  const u = me();
+  const m = modal(`<h2 style="margin-top:0">Add a card</h2>
+    <p style="font-size:12px;color:var(--muted);margin-top:0">Demo mode — connect a payment processor (e.g. Stripe) before going live. Full card numbers are never stored.</p>
+    <form id="cardForm" novalidate>
+      <div class="field"><label>Name on card</label><input id="cname" autocomplete="cc-name" value="${esc(u.firstName + " " + u.lastName)}"></div>
+      <div class="field"><label>Card Number</label><input id="cnum" inputmode="numeric" placeholder="1234 5678 9012 3456" maxlength="19" autocomplete="cc-number"></div>
+      <div class="row row-2"><div class="field"><label>Expiry (MM/YY)</label><input id="cexp" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp"></div>
+        <div class="field"><label>CVC</label><input id="ccvc" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>
+      <div class="field"><label>Billing address</label><input id="caddr" value="${esc(u.address)}"></div>
+      <div class="row row-2"><div class="field"><label>City</label><input id="ccity" value="${esc(u.city)}"></div><div class="field"><label>Billing Zip</label><input id="czip" inputmode="numeric" maxlength="10" value="${esc(u.zip)}"></div></div>
+      <label class="check" style="margin-bottom:12px"><input type="checkbox" id="cdef" checked> Make this my default card</label>
+      <div class="err" id="cErr"></div><button class="btn btn-primary btn-block">Save Card</button></form>`, "modal-sm");
+  qs("#cnum", m).oninput = e => e.target.value = e.target.value.replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim();
+  qs("#cexp", m).oninput = e => { let v = e.target.value.replace(/\D/g, "").slice(0, 4); if (v.length > 2) v = v.slice(0, 2) + "/" + v.slice(2); e.target.value = v; };
+  qs("#cardForm", m).onsubmit = e => {
+    e.preventDefault();
+    const err = t => { qs("#cErr", m).textContent = t; };
+    const num = qs("#cnum", m).value.replace(/\D/g, ""), exp = qs("#cexp", m).value;
+    const luhn = n => [...n].reverse().reduce((s, d, i) => { d = +d; if (i % 2) { d *= 2; if (d > 9) d -= 9; } return s + d; }, 0) % 10 === 0;
+    if (!qs("#cname", m).value.trim()) return err("Enter the name on the card.");
+    if (num.length < 13 || !luhn(num)) return err("Invalid card number.");
+    const mm = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(exp); if (!mm) return err("Invalid expiry date.");
+    const expEnd = new Date(2000 + +mm[2], +mm[1], 1); if (expEnd < new Date()) return err("This card is expired.");
+    if (!/^\d{3,4}$/.test(qs("#ccvc", m).value)) return err("Invalid CVC.");
+    if (!/^\d{5}(-\d{4})?$/.test(qs("#czip", m).value.trim())) return err("Enter a valid billing zip code.");
+    const brand = /^4/.test(num) ? "Visa" : /^(5[1-5]|2[2-7])/.test(num) ? "Mastercard" : /^3[47]/.test(num) ? "Amex" : /^6/.test(num) ? "Discover" : "Card";
+    const cards = Wallet.cards(); const makeDef = qs("#cdef", m).checked || !cards.length;
+    if (makeDef) cards.forEach(c => c.isDefault = false);
+    cards.push({ brand, last4: num.slice(-4), exp, name: qs("#cname", m).value.trim(), address: qs("#caddr", m).value.trim(), city: qs("#ccity", m).value.trim(), zip: qs("#czip", m).value.trim(), isDefault: makeDef });
+    U.set("cards", cards); m.remove(); toast("Card saved"); wallet();
+  };
+}
+
+/* ======================= Communication preferences ======================= */
+let chan = "email";
+function communication() {
+  const p = Prefs.get();
+  view.innerHTML = `<div class="acc-head"><div><h1>Communication Preferences</h1><div class="count">You can control when you receive communications here:</div></div></div>
+    <div class="chan-tabs">${[["email", "✉ Email"], ["text", "💬 Text"], ["push", "🗨 Push"]].map(([k, t]) => `<button data-ch="${k}" class="${chan === k ? "active" : ""}">${t}${k === "push" ? ' <span title="Push notifications are sent to your phone or browser when you allow them." style="display:inline-flex;width:18px;height:18px;border-radius:50%;background:var(--red-dark);color:#fff;font-size:11px;align-items:center;justify-content:center">?</span>' : ""}</button>`).join("")}</div>
+    <div class="pref-grid">${PREF_GROUPS.map(g => { const anyOn = g.items.some(([k]) => p[chan][k]); return `<div class="pref-group">
+      <header>${g.title}<label class="switch"><input type="checkbox" data-grp="${g.key}" ${anyOn ? "checked" : ""}><span></span></label></header>
+      <div class="pref-list ${anyOn ? "" : "off"}">${g.items.map(([k, t, ic]) => `<label><span>${ic}</span>${t}<span class="switch"><input type="checkbox" data-pk="${k}" ${p[chan][k] ? "checked" : ""}><span></span></span></label>`).join("")}</div></div>`; }).join("")}</div>
+    <p style="font-size:12px;color:var(--muted);margin-top:14px">${chan === "text" ? "Message and data rates may apply. Texts go to " + (esc(me().phone) || "your phone number") + "." : chan === "email" ? "Emails go to " + esc(me().email) + "." : "Allow notifications on your device to receive push alerts."}</p>`;
+  qsa("[data-ch]").forEach(b => b.onclick = () => { chan = b.dataset.ch; communication(); });
+  qsa("[data-grp]").forEach(c => c.onchange = () => {
+    const pr = Prefs.get(); PREF_GROUPS.find(g => g.key === c.dataset.grp).items.forEach(([k]) => pr[chan][k] = c.checked);
+    Prefs.set(pr); toast("Preferences saved"); communication();
+  });
+  qsa("[data-pk]").forEach(c => c.onchange = () => { const pr = Prefs.get(); pr[chan][c.dataset.pk] = c.checked; Prefs.set(pr); toast("Preferences saved"); communication(); });
+}
+
+/* ======================= Other sections ======================= */
+function searches() {
+  const s = U.get("searches", []);
+  view.innerHTML = `<div class="acc-head"><div><h1>Saved Searches</h1><div class="count">${s.length} Saved</div></div></div>` +
+    (s.length ? s.map((x, i) => `<div class="card-row"><div style="flex:1"><a href="${esc(x.url)}" style="font-weight:600">${esc(x.name)}</a><div style="font-size:12px;color:var(--muted)">Saved ${dFmt(x.time)}</div></div>
+      <span style="font-size:13px">Alerts</span><label class="switch"><input type="checkbox" data-alert="${i}" ${x.alerts !== false ? "checked" : ""}><span></span></label>
+      <button class="btn btn-sm btn-outline" data-rmsearch="${i}" style="text-transform:none">Delete</button></div>`).join("")
+      : emptyState("No saved searches yet. Use “Save search” on the auctions page."));
+  qsa("[data-alert]").forEach(c => c.onchange = () => { const a = U.get("searches", []); a[+c.dataset.alert].alerts = c.checked; U.set("searches", a); toast(c.checked ? "Alerts on" : "Alerts off"); });
+  qsa("[data-rmsearch]").forEach(b => b.onclick = () => { const a = U.get("searches", []); a.splice(+b.dataset.rmsearch, 1); U.set("searches", a); searches(); });
+}
+function rewards() { view.innerHTML = `<div class="acc-head"><h1>Rewards <span class="badge-soon" style="font-size:10px;vertical-align:middle">Coming soon</span></h1></div><div class="panel empty"><div style="font-size:44px">🎁</div><p>Earn points every time you win. Our rewards program is launching soon!</p></div>`; }
+function password() {
+  view.innerHTML = `<div class="acc-head"><h1>Change Password</h1></div><form class="panel" id="pwForm" style="max-width:480px"><h2>Update your password</h2><p class="sub">Use at least 8 characters with a letter and a number.</p>
+    <div class="field"><label>Current Password</label><input type="password" id="cur" autocomplete="current-password"></div>
+    <div class="field"><label>New Password</label><input type="password" id="n1" autocomplete="new-password"></div>
+    <div class="field"><label>Confirm New Password</label><input type="password" id="n2" autocomplete="new-password"></div>
+    <div class="err" id="pwErr"></div><button class="btn btn-dark btn-block">Update Password</button></form>`;
+  qs("#pwForm").onsubmit = async e => {
+    e.preventDefault();
+    const u = me(); const err = m => qs("#pwErr").textContent = m;
     if (u.pw && u.pw !== await Auth.hash(qs("#cur").value)) return err("Current password is incorrect.");
     const n = qs("#n1").value;
     if (n.length < 8 || !/\d/.test(n) || !/[a-z]/i.test(n)) return err("New password must be 8+ characters with a letter and a number.");
     if (n !== qs("#n2").value) return err("Passwords do not match.");
     Auth.update({ pw: await Auth.hash(n) }); e.target.reset(); err(""); toast("Password updated");
   };
-  if (key === "wallet") {
-    const k = "cards_" + u.email;
-    qs("#cnum").oninput = e => e.target.value = e.target.value.replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim();
-    qs("#cardForm").onsubmit = e => {
-      e.preventDefault();
-      const num = qs("#cnum").value.replace(/\D/g, ""), exp = qs("#cexp").value;
-      const luhn = n => [...n].reverse().reduce((s, d, i) => { d = +d; if (i % 2) { d *= 2; if (d > 9) d -= 9; } return s + d; }, 0) % 10 === 0;
-      if (num.length < 13 || !luhn(num)) return qs("#cErr").textContent = "Invalid card number.";
-      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(exp)) return qs("#cErr").textContent = "Invalid expiry date.";
-      if (!/^\d{3,4}$/.test(qs("#ccvc").value)) return qs("#cErr").textContent = "Invalid CVC.";
-      const brand = /^4/.test(num) ? "Visa" : /^5[1-5]|^2/.test(num) ? "Mastercard" : /^3[47]/.test(num) ? "Amex" : /^6/.test(num) ? "Discover" : "Card";
-      const cards = Store.get(k, []); cards.push({ brand, last4: num.slice(-4), exp }); Store.set(k, cards);
-      toast("Card saved"); route();
-    };
-    qsa("[data-rmcard]").forEach(b => b.onclick = () => { const c = Store.get(k, []); c.splice(+b.dataset.rmcard, 1); Store.set(k, c); route(); });
-  }
-  if (key === "communication") qsa("[data-pref]").forEach(c => c.onchange = () => { Auth.update({ prefs: { ...me().prefs, [c.dataset.pref]: c.checked } }); toast("Preferences saved"); });
-  if (key === "searches") qsa("[data-rmsearch]").forEach(b => b.onclick = () => { const s = Store.get("searches", []); s.splice(+b.dataset.rmsearch, 1); Store.set("searches", s); route(); });
-  if (key === "appointments") {
-    let slot = null;
-    qsa("[data-slot]").forEach(b => b.onclick = () => { slot = b.dataset.slot; qsa("[data-slot]").forEach(x => x.classList.toggle("sel", x === b)); });
-    qs("#book").onclick = () => {
-      if (!slot) return toast("Please pick a time", "error");
-      const a = Store.get("appts", []); a.push({ loc: qs("#apLoc").value, day: qs("#apDay").value, time: slot }); Store.set("appts", a);
-      Store.set("picked", [...Store.get("picked", []), ...buckets().won.map(i => i.id)]);
-      toast("Appointment confirmed"); route();
-    };
-  }
-  if (key === "returns" && qs("#retForm")) qs("#retForm").onsubmit = e => {
-    e.preventDefault();
-    const r = Store.get("returns", []); r.push({ id: qs("#retItem").value, reason: qs("#retReason").value, note: qs("#retNote").value, time: Date.now() });
-    Store.set("returns", r); toast("Return request submitted"); route();
-  };
-  qsa("[data-cancel]").forEach(b => b.onclick = () => { const a = Store.get("appts", []); a.splice(+b.dataset.cancel, 1); Store.set("appts", a); toast("Appointment cancelled"); route(); });
 }
+
+/* ======================= Router ======================= */
+const VIEWS = { pickups, appointments, receipts, purchases, returns, fees, profile, wallet, communication, searches, rewards, password };
+const LISTS = ["active", "outbid", "watchlist", "winning", "won", "lost"];
+let lastKey = null;
+function route() {
+  const key = location.hash.slice(1) || "profile";
+  if (key !== lastKey) { listState.q = ""; listState.page = 1; listState.sort = null; lastKey = key; }
+  qs("#side").innerHTML = accountNavHTML(key);
+  if (LISTS.includes(key)) renderList(key); else (VIEWS[key] || profile)();
+  document.title = (qs("h1", view)?.textContent || "My Account") + " — NJBids";
+}
+addEventListener("hashchange", () => { route(); scrollTo({ top: 0 }); });
+document.addEventListener("njb:refresh", route);
 route();
 }
 </script>

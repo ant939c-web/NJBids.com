@@ -73,50 +73,285 @@ const Auth = {
   remove() { const u = this.current(); if (!u) return; const users = this.users(); delete users[u.email]; Store.set("users", users); this.logout(); }
 };
 
+/* ---------------- Per-user storage ---------------- */
+const U = {
+  key(k, email) { return "u:" + (email || (Auth.current() || {}).email || "guest") + ":" + k; },
+  get(k, d, email) { return Store.get(this.key(k, email), d); },
+  set(k, v, email) { Store.set(this.key(k, email), v); }
+};
+const round2 = n => Math.round(n * 100) / 100;
+const DAY = 86400000;
+
+/* ---------------- Notifications ---------------- */
+const Notify = {
+  list(email) { return U.get("notifs", [], email); },
+  unread() { return this.list().filter(n => !n.read).length; },
+  add(email, text, link = "account.html#active", kind = "info") {
+    if (!email) return;
+    const n = this.list(email);
+    n.unshift({ id: Date.now() + "" + Math.floor(Math.random() * 1000), text, link, kind, time: Date.now(), read: false });
+    U.set("notifs", n.slice(0, 100), email);
+  },
+  read(id) { const n = this.list(); n.forEach(x => { if (!id || x.id === id) x.read = true; }); U.set("notifs", n); }
+};
+
+/* ---------------- Wallet ---------------- */
+const Wallet = {
+  cards(email) { return U.get("cards", [], email); },
+  default(email) { const c = this.cards(email); return c.find(x => x.isDefault) || c[0] || null; },
+  label(c) { return c ? `${c.brand} •••• ${c.last4}` : "No card"; }
+};
+
+/* ---------------- Fees ---------------- */
+const Fees = {
+  all(email) { return U.get("fees", [], email); },
+  due(email) { return this.all(email).filter(f => f.status === "due"); },
+  dueTotal(email) { return round2(this.due(email).reduce((s, f) => s + f.amount, 0)); },
+  relisting(price) { return Math.max(SITE.relistingFeeMin, round2(price * SITE.relistingFeeRate)); },
+  create(email, f) {
+    const all = this.all(email);
+    all.unshift({ id: "F" + Date.now() + Math.floor(Math.random() * 100), issued: Date.now(), status: "due", ...f });
+    U.set("fees", all, email);
+    Notify.add(email, `A ${f.type.toLowerCase()} of ${fmt2(f.amount)} was added to your account.`, "account.html#fees", "fee");
+  },
+  pay(ids) {
+    const u = Auth.current(); const card = Wallet.default();
+    if (!card) throw new Error("Add a card to your wallet first.");
+    const all = this.all(); const paying = all.filter(f => ids.includes(f.id) && f.status === "due");
+    if (!paying.length) throw new Error("Select at least one fee.");
+    paying.forEach(f => { f.status = "paid"; f.paidAt = Date.now(); });
+    U.set("fees", all);
+    const sub = round2(paying.reduce((s, f) => s + f.amount, 0)); const tax = 0; // fees are charged exactly as shown
+    Receipts.add(u.email, { type: "fees", location: paying[0].location, fees: paying.map(f => f.id), count: paying.length,
+      subtotal: sub, premium: 0, lotFees: 0, tax, total: round2(sub + tax), card: Wallet.label(card) });
+    return round2(sub + tax);
+  }
+};
+
+/* ---------------- Receipts ---------------- */
+const Receipts = {
+  all(email) { return U.get("receipts", [], email); },
+  add(email, r) {
+    const all = this.all(email);
+    const rec = { id: String(20000000 + Math.floor(Math.random() * 79999999)), time: Date.now(), ...r };
+    all.unshift(rec); U.set("receipts", all, email); return rec;
+  },
+  get(id) { return this.all().find(r => r.id === id); }
+};
+
+/* ---------------- Won items / pickups ---------------- */
+const Orders = {
+  wins(email) { return U.get("wins", {}, email); },
+  save(w, email) { U.set("wins", w, email); },
+  list(email) { return Object.values(this.wins(email)).sort((a, b) => b.endedAt - a.endedAt); },
+  deadline(w) { return w.endedAt + SITE.pickupDays * DAY; },
+  costs(price) {
+    const premium = round2(price * SITE.buyerPremium), lot = SITE.lotFee;
+    const tax = round2((price + premium + lot) * SITE.salesTax);
+    return { premium, lot, tax, total: round2(price + premium + lot + tax) };
+  },
+  // Close finished auctions for the logged-in user: create wins, receipts and notifications.
+  settle() {
+    const u = Auth.current(); if (!u) return;
+    const settled = U.get("settled", []); const mine = U.get("mybids", []);
+    const wins = this.wins(); const now = Date.now(); const newWins = [];
+    mine.forEach(id => {
+      if (settled.includes(id)) return;
+      const raw = ITEMS.find(i => i.id === id); if (!raw) return;
+      const s = Bids.state(raw); if (s.endsAt > now) return;
+      settled.push(id);
+      if (s.leader === u.email) {
+        const c = this.costs(s.bid);
+        wins[id] = { id, title: s.title, icon: s.icon, photo: s.photos ? s.photos[0] : null, category: s.category, price: s.bid, ...c,
+          location: s.location, endedAt: s.endsAt, status: "awaiting" };
+        newWins.push(wins[id]);
+        Notify.add(u.email, `You won "${s.title}" for ${fmt(s.bid)}! Schedule your pickup within ${SITE.pickupDays} days.`, "account.html#pickups", "won");
+      } else {
+        Notify.add(u.email, `Auction ended: you did not win "${s.title}".`, "account.html#lost", "lost");
+      }
+    });
+    // One receipt per location for the newly won items (charged to the default card).
+    const byLoc = {};
+    newWins.forEach(w => (byLoc[w.location] = byLoc[w.location] || []).push(w));
+    Object.entries(byLoc).forEach(([loc, ws]) => {
+      const sum = k => round2(ws.reduce((s, w) => s + w[k], 0));
+      const r = Receipts.add(u.email, { type: "purchase", location: loc, items: ws.map(w => w.id), count: ws.length,
+        subtotal: sum("price"), premium: sum("premium"), lotFees: sum("lot"), tax: sum("tax"), total: sum("total"), card: Wallet.label(Wallet.default()) });
+      ws.forEach(w => { w.receipt = r.id; w.purchasedAt = r.time; });
+    });
+    // Forfeit items not picked up in time.
+    Object.values(wins).forEach(w => {
+      if ((w.status === "awaiting" || w.status === "scheduled") && now > this.deadline(w)) {
+        w.status = "forfeited";
+        Notify.add(u.email, `"${w.title}" was not picked up in time and has been forfeited.`, "account.html#purchases", "forfeit");
+      }
+    });
+    U.set("settled", settled); this.save(wins);
+    // Mark missed appointments
+    const ap = Appts.list(); let ch = false;
+    ap.forEach(a => { if (a.status === "scheduled" && now > a.time + 2 * 3600000) { a.status = "missed"; ch = true;
+      a.items.forEach(id => { if (wins[id] && wins[id].status === "scheduled") wins[id].status = "awaiting"; });
+      Notify.add(u.email, `You missed your pickup appointment on ${new Date(a.time).toLocaleString()}. Please schedule a new one.`, "account.html#pickups", "missed"); } });
+    if (ch) { U.set("appts", ap); this.save(wins); }
+  },
+  cancel(id) {
+    const u = Auth.current(); const wins = this.wins(); const w = wins[id];
+    if (!w || !["awaiting", "scheduled"].includes(w.status)) throw new Error("This item can't be canceled.");
+    if (w.status === "scheduled") Appts.removeItem(w.appt, id);
+    w.status = "canceled"; w.canceledAt = Date.now(); this.save(wins);
+    Receipts.add(u.email, { type: "refund", location: w.location, items: [id], count: 1, subtotal: -w.price, premium: -w.premium, lotFees: -w.lot, tax: -w.tax, total: -w.total, card: Wallet.label(Wallet.default()) });
+    Fees.create(u.email, { amount: Fees.relisting(w.price), type: "Relisting Fee", inv: id, location: w.location });
+  }
+};
+
+/* ---------------- Appointments ---------------- */
+const Appts = {
+  list(email) { return U.get("appts", [], email); },
+  create(loc, time, items) {
+    const u = Auth.current(); const wins = Orders.wins();
+    if (!items.length) throw new Error("Select at least one item.");
+    if (!(time > Date.now())) throw new Error("Pick a future time.");
+    items.forEach(id => { if (!wins[id] || wins[id].status !== "awaiting" || wins[id].location !== loc) throw new Error("Some items can't be scheduled."); });
+    const a = { id: "AP" + Date.now(), loc, time, items, status: "scheduled", created: Date.now() };
+    const all = this.list(); all.unshift(a); U.set("appts", all);
+    items.forEach(id => { wins[id].status = "scheduled"; wins[id].appt = a.id; }); Orders.save(wins);
+    Notify.add(u.email, `Pickup scheduled for ${new Date(time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} at ${locById(loc).label}.`, "account.html#appointments", "appt");
+    return a;
+  },
+  cancel(id, email) {
+    const all = this.list(email); const a = all.find(x => x.id === id); if (!a || a.status !== "scheduled") return;
+    a.status = "canceled"; U.set("appts", all, email);
+    const wins = Orders.wins(email); a.items.forEach(i => { if (wins[i] && wins[i].status === "scheduled") { wins[i].status = "awaiting"; delete wins[i].appt; } });
+    Orders.save(wins, email);
+  },
+  removeItem(apptId, itemId) {
+    const all = this.list(); const a = all.find(x => x.id === apptId); if (!a) return;
+    a.items = a.items.filter(i => i !== itemId); if (!a.items.length) a.status = "canceled"; U.set("appts", all);
+  },
+  // Admin: mark as completed (items picked up)
+  complete(id, email) {
+    const all = this.list(email); const a = all.find(x => x.id === id); if (!a) return;
+    a.status = "complete"; a.completedAt = Date.now(); U.set("appts", all, email);
+    const wins = Orders.wins(email); a.items.forEach(i => { if (wins[i]) { wins[i].status = "picked"; wins[i].pickedAt = Date.now(); } });
+    Orders.save(wins, email);
+    Notify.add(email, `Thanks for picking up ${a.items.length} item(s)! Returns are accepted within ${SITE.returnDays} days.`, "account.html#purchases", "picked");
+  },
+  missed(id, email) {
+    const all = this.list(email); const a = all.find(x => x.id === id); if (!a) return;
+    a.status = "missed"; U.set("appts", all, email);
+    const wins = Orders.wins(email); a.items.forEach(i => { if (wins[i] && wins[i].status === "scheduled") { wins[i].status = "awaiting"; delete wins[i].appt; } });
+    Orders.save(wins, email);
+    Notify.add(email, "You missed your pickup appointment. Please schedule a new one before the deadline.", "account.html#pickups", "missed");
+  }
+};
+
+/* ---------------- Returns ---------------- */
+const Returns = {
+  list(email) { return U.get("returns", [], email); },
+  eligible() {
+    const open = new Set(this.list().filter(r => r.status !== "denied").map(r => r.itemId));
+    return Orders.list().filter(w => w.status === "picked" && Date.now() - w.pickedAt <= SITE.returnDays * DAY && !open.has(w.id));
+  },
+  request(itemId, reason, note) {
+    const u = Auth.current();
+    if (!this.eligible().some(w => w.id === itemId)) throw new Error("This item isn't eligible for return.");
+    const all = this.list(); all.unshift({ id: "R" + Date.now(), itemId, reason, note, status: "pending", created: Date.now() }); U.set("returns", all);
+    Notify.add(u.email, "Your return request was received. We'll review it shortly.", "account.html#returns", "return");
+  },
+  decide(email, id, approve, note = "") {
+    const all = this.list(email); const r = all.find(x => x.id === id); if (!r || r.status !== "pending") return;
+    r.status = approve ? "approved" : "denied"; r.note = note; r.decided = Date.now(); U.set("returns", all, email);
+    const wins = Orders.wins(email); const w = wins[r.itemId];
+    if (approve && w) {
+      w.status = "returned"; Orders.save(wins, email);
+      Receipts.add(email, { type: "refund", location: w.location, items: [w.id], count: 1, subtotal: -w.price, premium: -w.premium, lotFees: -w.lot, tax: -w.tax, total: -w.total, card: Wallet.label(Wallet.default(email)) });
+    }
+    Notify.add(email, approve ? `Your return for "${w ? w.title : r.itemId}" was approved. A refund of ${w ? fmt2(w.total) : ""} is on its way.` : `Your return request was denied. ${note}`, "account.html#returns", "return");
+  }
+};
+
+/* ---------------- Communication preferences ---------------- */
+const PREF_GROUPS = [
+  { key: "bidding", title: "Bidding & Auctions", items: [["won", "Won", "🏆"], ["outbid", "Outbid", "🔨"], ["warning", "2 Minute Warning", "⏱️"], ["saved", "Saved Search Alert", "🔔"]] },
+  { key: "orders", title: "Item & Order Updates", items: [["expiring", "Won Item Expiring Soon", "⌛"], ["found", "Lost item found", "🔎"], ["trashed", "Item has been trashed", "🗑️"], ["lostitem", "Item has been lost", "❗"]] },
+  { key: "appts", title: "Appointments & Scheduling", items: [["reminder", "Appointment Reminder", "📅"], ["missed", "Appointment Missed", "⚠️"]] },
+  { key: "marketing", title: "Marketing & Promotions", items: [["promos", "Promotions", "🏷️"], ["news", "Announcements", "📣"]] }
+];
+const Prefs = {
+  get() {
+    const d = {}; ["email", "text", "push"].forEach(ch => { d[ch] = {}; PREF_GROUPS.forEach(g => g.items.forEach(([k]) => d[ch][k] = ch !== "text" || ["won", "outbid", "reminder"].includes(k))); });
+    const saved = U.get("commPrefs", null);
+    if (saved) ["email", "text", "push"].forEach(ch => Object.assign(d[ch], saved[ch] || {}));
+    return d;
+  },
+  set(p) { U.set("commPrefs", p); }
+};
+
 /* ---------------- Bids / watchlist ---------------- */
 const Bids = {
-  // per-item overrides: { [id]: { bid, bids, history:[{who,amount,time}], leader, max } }
+  // per-item state shared by everyone: { [id]: { bid, bids, history:[{who,amount,time}], leader, max, endsAt } }
   all() { return Store.get("bids", {}); },
   state(item) {
     const o = this.all()[item.id];
-    return o ? { ...item, bid: o.bid, bids: o.bids, leader: o.leader, max: o.max, history: o.history, endsAt: o.endsAt || item.endsAt } : { ...item, history: [] };
+    return o ? { ...item, bid: o.bid, bids: o.bids, leader: o.leader, max: o.max, history: o.history || [], endsAt: o.endsAt || item.endsAt } : { ...item, history: [] };
   },
   minNext(cur) { return cur < 10 ? cur + 1 : cur < 100 ? cur + 2 : cur < 500 ? cur + 5 : cur + 10; },
+  minBid(s) { return s.bids === 0 ? s.bid : this.minNext(s.bid); },
+  canBid() {
+    const u = Auth.current();
+    if (!u) return { ok: false, reason: "login" };
+    if (!Wallet.default()) return { ok: false, reason: "card", msg: "Add a card to your wallet before bidding." };
+    if (Fees.due().length) return { ok: false, reason: "fees", msg: `You have ${fmt2(Fees.dueTotal())} in unpaid fees. Pay them to get back to bidding.` };
+    return { ok: true };
+  },
   place(item, amount) {
     const u = Auth.current(); if (!u) throw new Error("login");
+    const chk = this.canBid(); if (!chk.ok) throw new Error(chk.msg);
     const s = this.state(item);
     if (Date.now() > s.endsAt) throw new Error("This auction has ended.");
-    const min = s.bids === 0 ? s.bid : this.minNext(s.bid);
+    if (item.sellerEmail && item.sellerEmail === u.email) throw new Error("You can't bid on your own item.");
+    amount = Math.floor(+amount);
+    const min = this.minBid(s);
     if (!(amount >= min)) throw new Error(`Minimum bid is ${fmt(min)}.`);
     const all = this.all();
     const rec = all[item.id] || { bid: item.bid, bids: item.bids, history: [], endsAt: item.endsAt };
     const now = Date.now();
-    // Simulate a competing proxy bidder on some items.
-    const rival = Math.round(item.retail * (0.25 + ((item.id * 7919) % 40) / 100));
+    const mine = U.get("mybids", []); if (!mine.includes(item.id)) { mine.push(item.id); U.set("mybids", mine); }
+    // Demo: simulate another bidder's maximum on catalog items (not on seller listings).
+    const rival = item.sellerEmail ? 0 : Math.round(item.retail * (0.25 + ((item.id * 7919) % 40) / 100));
     if (rival > amount && rec.leader !== u.email) {
       rec.bid = Math.min(rival, this.minNext(amount));
       rec.bids += 2; rec.leader = "other";
-      rec.history.unshift({ who: "you", amount, time: now }, { who: "Bidder " + (item.id % 97), amount: rec.bid, time: now + 1 });
+      rec.history.unshift({ who: "Bidder " + (item.id % 97), amount: rec.bid, time: now + 1 }, { who: "you", amount, time: now });
       all[item.id] = rec; Store.set("bids", all);
+      Notify.add(u.email, `You've been outbid on "${item.title}". Current price: ${fmt(rec.bid)}.`, "item.html?id=" + item.id, "outbid");
       return { outbid: true, bid: rec.bid };
     }
-    rec.bid = rec.bids === 0 ? amount : Math.max(min, Math.min(amount, rival > s.bid ? this.minNext(rival) : min));
-    rec.bids += 1; rec.leader = u.email; rec.max = amount;
-    rec.history.unshift({ who: "you", amount: rec.bid, time: now });
+    if (rec.leader === u.email) { rec.max = Math.max(rec.max || 0, amount); rec.history.unshift({ who: "you", amount, time: now, note: "max raised" }); }
+    else {
+      rec.bid = rec.bids === 0 ? min : Math.min(amount, Math.max(min, rival ? this.minNext(rival) : min));
+      rec.bids += 1; rec.leader = u.email; rec.max = amount;
+      rec.history.unshift({ who: "you", amount: rec.bid, time: now });
+    }
     all[item.id] = rec; Store.set("bids", all);
-    const mine = Store.get("mybids", []); if (!mine.includes(item.id)) { mine.push(item.id); Store.set("mybids", mine); }
     return { outbid: false, bid: rec.bid };
   },
-  mine() { return Store.get("mybids", []).map(id => ITEMS.find(i => i.id === id)).filter(Boolean).map(i => this.state(i)); }
+  // Admin tool: close an auction right now.
+  endNow(item) {
+    const all = this.all();
+    const rec = all[item.id] || { bid: item.bid, bids: item.bids, history: [], endsAt: item.endsAt };
+    rec.endsAt = Date.now() - 1000; all[item.id] = rec; Store.set("bids", all);
+  },
+  mine() { return U.get("mybids", []).map(id => ITEMS.find(i => i.id === id)).filter(Boolean).map(i => this.state(i)); }
 };
 
 const Watch = {
-  list() { return Store.get("watch", []); },
+  list() { return U.get("watch", []); },
   has(id) { return this.list().includes(id); },
   toggle(id) {
     const l = this.list(); const i = l.indexOf(id);
     if (i >= 0) l.splice(i, 1); else l.push(id);
-    Store.set("watch", l); return i < 0;
+    U.set("watch", l); return i < 0;
   }
 };
 
@@ -194,27 +429,91 @@ function itemImg(it, cls = "") {
 
 function condClass(c) { return c === "Used" ? "used" : c === "Damaged" ? "damaged" : ""; }
 
-function itemCard(raw) {
+function itemTags(it) {
+  const t = [];
+  if (it.condition === "Used") t.push("used"); if (it.condition === "Open Box") t.push("open box");
+  if (it.condition === "Damaged") t.push("minor damage"); if (it.condition === "Like New") t.push("like new");
+  if (!it.photos && it.id % 5 === 0) t.push("untested"); if (!it.photos && it.id % 11 === 0) t.push("missing parts");
+  return t;
+}
+function starsHTML(r) { const n = Math.round(r); return `<span class="g-stars">${"★".repeat(n)}<span class="off">${"★".repeat(5 - n)}</span></span>`; }
+
+// Auction card. mode: "live" (default) | "won" | "lost"
+function itemCard(raw, mode = "live", extra = {}) {
   const it = Bids.state(raw);
-  const cat = catById(it.category);
-  const loc = locById(it.location);
+  const cat = catById(it.category) || {};
+  const loc = locById(it.location) || {};
   const on = Watch.has(it.id);
-  return `<article class="item-card">
-    <a class="img" href="item.html?id=${it.id}" style="background:${cat.bg}">${itemImg(it)}
-      <button class="watch-btn ${on ? "on" : ""}" data-watch="${it.id}" aria-label="Add to watchlist">${on ? "♥" : "♡"}</button>
-    </a>
-    <div class="body">
-      <a class="title" href="item.html?id=${it.id}">${esc(it.title)}</a>
-      <div class="price-row">
-        <div>Retail Price<b>${fmt(it.retail)}</b></div>
-        <div class="bid">Current Bid<b>${fmt(it.bid)}</b></div>
-      </div>
-      <div class="meta-row"><span>${it.bids} bid${it.bids === 1 ? "" : "s"}</span><span class="timer" data-ends="${it.endsAt}">${timeLeft(it.endsAt)}</span></div>
-      <div class="meta-row"><span class="cond ${condClass(it.condition)}">${it.condition}</span><span>${loc.label}</span></div>
-      <div class="stars" title="${it.rating} condition rating">${"★".repeat(Math.round(it.rating))}${"☆".repeat(5 - Math.round(it.rating))}</div>
-      <a class="btn btn-primary btn-block btn-sm" href="item.html?id=${it.id}">Place Bid</a>
+  const u = Auth.current();
+  const ended = it.endsAt <= Date.now();
+  const leading = u && it.leader === u.email;
+  const status = mode === "won" ? '<div class="ac-status won">WON</div>' : mode === "lost" ? '<div class="ac-status lost">LOST</div>'
+    : leading && !ended ? '<div class="ac-status winning">WINNING</div>' : (u && it.leader === "other" && U.get("mybids", []).includes(it.id) && !ended ? '<div class="ac-status outbid">OUTBID</div>' : "");
+  const days = Math.max(0, Math.floor((Date.now() - it.endsAt) / DAY));
+  const foot = mode === "won" ? `<a class="ac-foot-full ${extra.footClass || ""}" href="${extra.footLink || "account.html#pickups"}">${extra.foot || "PICK UP"}</a>`
+    : mode === "lost" || ended ? `<a class="ac-foot-full explore" href="search.html?cat=${it.category}">EXPLORE</a>`
+    : `<div class="ac-foot"><span>min bid ${fmt(Bids.minBid(it))}</span><button type="button" data-bid="${it.id}">PLACE BID</button></div>`;
+  return `<article class="ac-card">
+    <a class="ac-title" href="item.html?id=${it.id}" title="${esc(it.title)}">${esc(it.title)}</a>
+    ${status}
+    <div class="ac-img" style="--bg:${cat.bg || "#eee"}">
+      <div class="ac-actions"><button type="button" class="${on ? "on" : ""}" data-watch="${it.id}" aria-label="Watchlist">${on ? "♥" : "♡"}</button><button type="button" data-share="${it.id}" aria-label="Share">⤴</button></div>
+      <a href="item.html?id=${it.id}" class="ac-pic">${itemImg(it)}</a>
     </div>
+    <div class="ac-boxes">
+      <div><small>${ended ? "ENDED" : "TIME LEFT"}</small><b ${ended ? "" : `class="timer" data-ends="${it.endsAt}"`}>${ended ? (days ? days + " days" : "Today") : timeLeft(it.endsAt)}</b></div>
+      <div><small>${ended ? "FINAL PRICE" : "CURRENT PRICE"}</small><b>${fmt(it.bid)}</b></div>
+    </div>
+    <div class="ac-meta"><div><b>EST. RETAIL</b>${fmt2(it.retail)}</div><div><b>BIDS</b>${it.bids}</div><div><b>BUYER'S PREM.</b>${Math.round(SITE.buyerPremium * 100)}%</div></div>
+    <div class="ac-loc">${I.pin}${loc.city || ""}</div>
+    <div class="ac-cond">${starsHTML(it.rating)}<div class="ac-tags">${itemTags(it).map(t => `<span>${t}</span>`).join("")}</div></div>
+    ${foot}
   </article>`;
+}
+
+/* ---------------- Modal + bid dialog ---------------- */
+function modal(html, cls = "") {
+  const m = document.createElement("div"); m.className = "modal-bg";
+  m.innerHTML = `<div class="modal ${cls}"><button class="close" aria-label="Close">×</button>${html}</div>`;
+  m.addEventListener("click", e => { if (e.target === m || e.target.classList.contains("close")) m.remove(); });
+  document.body.appendChild(m); return m;
+}
+function refreshPage() { document.dispatchEvent(new CustomEvent("njb:refresh")); }
+function openBidModal(id) {
+  const raw = ITEMS.find(i => i.id === id); if (!raw) return;
+  if (!Auth.current()) { location.href = "login.html?next=" + encodeURIComponent("item.html?id=" + id); return; }
+  const chk = Bids.canBid();
+  if (!chk.ok) {
+    const m = modal(`<h2 style="margin-top:0">Can't bid yet</h2><p>${chk.msg}</p><a class="btn btn-primary" href="account.html#${chk.reason === "card" ? "wallet" : "fees"}">${chk.reason === "card" ? "Add a card" : "Pay fees"}</a>`);
+    return m;
+  }
+  const s = Bids.state(raw); const min = Bids.minBid(s);
+  const m = modal(`<h3 style="margin:0 30px 10px 0">${esc(s.title)}</h3>
+    <div class="bid-stats"><div>Current Price<b>${fmt(s.bid)}</b></div><div>Bids<b>${s.bids}</b></div><div>Time Left<b class="timer" data-ends="${s.endsAt}">${timeLeft(s.endsAt)}</b></div></div>
+    <form id="mBid"><label style="font-size:12px;font-weight:600">Your maximum bid (min ${fmt(min)})</label>
+      <div class="bid-form" style="margin-top:6px"><input type="number" id="mAmt" min="${min}" step="1" value="${min}"><button class="btn btn-primary">Place Bid</button></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:8px">Bids are binding. A ${Math.round(SITE.buyerPremium * 100)}% buyer's premium, ${fmt2(SITE.lotFee)} lot fee and tax are added if you win. Charged to ${Wallet.label(Wallet.default())}.</div>
+    </form>`, "modal-sm");
+  qs("#mBid", m).onsubmit = e => {
+    e.preventDefault();
+    try {
+      const r = Bids.place(raw, +qs("#mAmt", m).value);
+      m.remove();
+      toast(r.outbid ? `Another bidder has a higher max. Current price: ${fmt(r.bid)}` : "Bid placed — you're winning!", r.outbid ? "error" : "");
+      refreshPage();
+    } catch (er) { toast(er.message, "error"); }
+  };
+}
+
+const EMPTY_ART = (happy = true) => `<svg viewBox="0 0 160 150" width="150" aria-hidden="true">
+  <path d="M28 58 80 44l52 14-52 14z" fill="#d9cdb8"/><path d="M28 58v58l52 18V72z" fill="#e9dfcc"/><path d="M132 58v58l-52 18V72z" fill="#dccfb6"/>
+  <path d="M28 58 12 40l52-14 16 18z" fill="#efe6d6"/><path d="M132 58l16-18-52-14-16 18z" fill="#e4d8c3"/>
+  <circle cx="62" cy="96" r="4" fill="#333"/><circle cx="98" cy="96" r="4" fill="#333"/>
+  <path d="${happy ? "M66 110q14 10 28 0" : "M66 116q14-10 28 0"}" stroke="#333" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <circle cx="122" cy="20" r="4" fill="var(--red)"/><path d="M122 26q-10 14 4 22" stroke="#bbb" stroke-dasharray="3 4" fill="none"/>
+</svg>`;
+function emptyState(text, happy = true, btn = true) {
+  return `<div class="empty-state">${EMPTY_ART(happy)}<p>${text}</p>${btn ? '<a class="btn btn-primary" href="search.html" style="text-transform:none">Browse Products</a>' : ""}</div>`;
 }
 
 document.addEventListener("click", e => {
@@ -225,6 +524,16 @@ document.addEventListener("click", e => {
     const on = Watch.toggle(+w.dataset.watch);
     w.classList.toggle("on", on); w.textContent = on ? "♥" : "♡";
     toast(on ? "Added to watchlist" : "Removed from watchlist");
+    if (location.hash === "#watchlist") refreshPage();
+  }
+  const b = e.target.closest("[data-bid]");
+  if (b) { e.preventDefault(); openBidModal(+b.dataset.bid); }
+  const sh = e.target.closest("[data-share]");
+  if (sh) {
+    e.preventDefault();
+    const url = new URL("item.html?id=" + sh.dataset.share, location.href).href;
+    if (navigator.share) navigator.share({ url }).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast("Link copied"));
   }
 });
 
@@ -244,6 +553,7 @@ const I = {
   spot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h4l10-4v12L7 14H3z"/><path d="M7 14l1 5"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   store: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 9l1.5-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></svg>',
   menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
 };
 const SOCIAL_SVG = {
@@ -275,7 +585,8 @@ function roleLinks() {
 function accountNavHTML(activeKey) {
   return `<ul class="acct-nav">${roleLinks()}${ACCOUNT_NAV.map(n => {
     const href = n.href || `account.html#${n.key}`;
-    let h = `<li><a href="${href}" class="${!n.subs && n.key === activeKey ? "active" : ""}">${I[n.icon]}${n.label}</a></li>`;
+    const badge = n.key === "fees" && Fees.due().length ? `<span class="nbadge">${Fees.due().length}</span>` : "";
+    let h = `<li><a href="${href}" class="${!n.subs && n.key === activeKey ? "active" : ""}">${I[n.icon]}${n.label}${badge}</a></li>`;
     if (n.subs) h += n.subs.map(([k, l]) => `<li class="sub"><a href="account.html#${k}" class="${k === activeKey ? "active" : ""}">${l}${k === "rewards" ? ' <span class="badge-soon">Coming soon</span>' : ""}</a></li>`).join("");
     return h;
   }).join("")}</ul>
@@ -313,6 +624,8 @@ const App = {
   header(opts = {}) {
     const u = Auth.current();
     const loc = locById(this.location());
+    const unread = u ? Notify.unread() : 0, fees = u ? Fees.due().length : 0;
+    const pick = u ? Orders.list().filter(w => w.status === "awaiting").length : 0;
     if (opts.minimal) {
       return `<header class="site-header"><div class="header-inner"><a class="logo" href="index.html">${LOGO_SVG}</a></div></header>`;
     }
@@ -328,9 +641,11 @@ const App = {
           <button class="hdr-link" id="locBtn" aria-haspopup="true"><span>${I.pin}<span class="caret">▼</span></span><span>${loc.label}</span></button>
           <div class="loc-menu hidden" id="locMenu">${LOCATIONS.map(l => `<button data-loc="${l.id}" class="${l.id === loc.id ? "active" : ""}">${l.label}</button>`).join("")}</div>
         </div>
-        ${u ? `<a class="hdr-link hide-sm" href="account.html#pickups">${I.cart}Pick Ups</a>`
+        ${u ? `<a class="hdr-link hide-sm" href="account.html#pickups"><span class="ico">${I.cart}${pick ? `<i class="hbadge">${pick}</i>` : ""}</span>Pick Ups</a>
+              <div class="notif-wrap"><button class="hdr-link" id="notifBtn" aria-label="Notifications"><span class="ico">${I.bell}${unread ? `<i class="hbadge">${unread > 99 ? "99+" : unread}</i>` : ""}</span><span class="hide-sm">Notifications</span></button>
+              <div class="notif-panel hidden" id="notifPanel"></div></div>`
             : `<a class="btn btn-outline btn-sm hide-sm" href="login.html" style="font-size:13px">Log In / Sign Up</a>`}
-        <button class="hdr-link" id="menuBtn" aria-label="Open menu">${I.menu}<span>${u ? esc(u.firstName) : "Menu"}</span></button>
+        <button class="hdr-link" id="menuBtn" aria-label="Open menu"><span class="ico">${I.menu}${fees ? `<i class="hbadge">${fees}</i>` : ""}</span><span>Menu</span></button>
       </div>
     </div></header>`;
   },
@@ -410,8 +725,16 @@ const App = {
     document.body.appendChild(el);
   },
 
+  notifPanel() {
+    const n = Notify.list().slice(0, 30);
+    return `<div class="np-head"><b>Notifications</b>${n.some(x => !x.read) ? '<a href="#" id="npAll">Mark all as read</a>' : ""}</div>
+      ${n.length ? n.map(x => `<a class="np-item ${x.read ? "" : "unread"}" href="${esc(x.link)}" data-nid="${x.id}"><span>${esc(x.text)}</span><small>${new Date(x.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</small></a>`).join("")
+        : '<div style="padding:24px;text-align:center;color:var(--muted);font-size:14px">No notifications yet.</div>'}`;
+  },
+
   init(opts = {}) {
     Auth.ensureAdmin();
+    if (Auth.current()) Orders.settle();
     document.body.insertAdjacentHTML("afterbegin", this.header(opts) + (opts.minimal ? "" : this.drawer()));
     document.body.insertAdjacentHTML("beforeend", this.footer());
     const drawer = qs("#drawer"), overlay = qs("#overlay");
@@ -438,6 +761,18 @@ const App = {
       if (e.target.closest("[data-help]")) { e.preventDefault(); if (!qs(".help-panel")) this.helpPanel(); }
       if (e.target.closest("[data-logout]")) { Auth.logout(); location.href = "index.html"; }
     });
+    const nb = qs("#notifBtn");
+    if (nb) {
+      const panel = qs("#notifPanel");
+      nb.onclick = e => { e.stopPropagation(); panel.innerHTML = this.notifPanel(); panel.classList.toggle("hidden"); };
+      panel.onclick = e => {
+        e.stopPropagation();
+        if (e.target.id === "npAll") { e.preventDefault(); Notify.read(); panel.innerHTML = this.notifPanel(); qsa(".hbadge", nb).forEach(b => b.remove()); return; }
+        const it = e.target.closest("[data-nid]"); if (it) Notify.read(it.dataset.nid);
+      };
+      document.addEventListener("click", () => panel.classList.add("hidden"));
+      addEventListener("hashchange", () => panel.classList.add("hidden"));
+    }
     const top = qs("#toTop");
     addEventListener("scroll", () => top.classList.toggle("show", scrollY > 400), { passive: true });
     top.onclick = () => scrollTo({ top: 0 });

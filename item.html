@@ -29,7 +29,9 @@ function render() {
   const ended = Date.now() > it.endsAt;
   const min = it.bids === 0 ? it.bid : Bids.minNext(it.bid);
   const leading = u && it.leader === u.email;
-  const outbid = u && it.leader === "other" && (it.history || []).some(h => h.who === "you");
+  const outbid = u && it.leader === "other" && U.get("mybids", []).includes(it.id);
+  const chk = u ? Bids.canBid() : { ok: true };
+  const own = u && it.sellerEmail === u.email;
   const total = it.bid * (1 + SITE.buyerPremium) + SITE.lotFee;
   const hasPh = it.photos && it.photos.length;
   const angles = hasPh ? it.photos : [it.icon, "📦", "🏷️", "🔍"];
@@ -59,10 +61,12 @@ function render() {
           <div>Bids<b>${it.bids}</b></div>
           <div>Time Left<b class="timer" data-ends="${it.endsAt}">${timeLeft(it.endsAt)}</b></div>
         </div>
+        ${!ended && u && !chk.ok ? `<div class="notice" style="margin-bottom:10px">${chk.msg} <a href="account.html#${chk.reason === "card" ? "wallet" : "fees"}"><b>${chk.reason === "card" ? "Add a card" : "Pay fees"}</b></a></div>` : ""}
+        ${own ? `<div class="notice" style="margin-bottom:10px">This is your own listing. You can't bid on it.</div>` : ""}
         ${ended ? `<div class="notice">This auction has ended.</div>` : `
         <form class="bid-form" id="bidForm">
           <input type="number" id="amt" min="${min}" step="1" value="${min}" aria-label="Your max bid">
-          <button class="btn btn-primary">Place Bid</button>
+          <button class="btn btn-primary" ${own ? "disabled" : ""}>Place Bid</button>
         </form>
         <div style="font-size:12px;color:var(--muted);margin-top:6px">Enter ${fmt(min)} or more. We'll bid automatically up to your maximum.</div>
         <div class="quick-bids">${[min, Bids.minNext(min), Bids.minNext(Bids.minNext(min)) + 5].map(v => `<button type="button" data-q="${v}">${fmt(v)}</button>`).join("")}</div>`}
@@ -70,6 +74,7 @@ function render() {
           <button class="btn btn-outline btn-block btn-sm" data-watch="${it.id}" style="text-transform:none">${Watch.has(it.id) ? "♥ Watching" : "♡ Add to Watchlist"}</button>
           <button class="btn btn-outline btn-block btn-sm" id="share" style="text-transform:none">Share</button>
         </div>
+        ${Auth.isAdmin() && !ended ? `<button class="btn btn-dark btn-block btn-sm" id="endNow" style="margin-top:10px;text-transform:none">🛡️ Admin: terminar subasta ahora</button>` : ""}
         <div style="font-size:12px;color:var(--muted);margin-top:12px">Est. total at current bid: <b>${fmt2(total)}</b> + tax (includes ${Math.round(SITE.buyerPremium * 100)}% buyer premium and ${fmt2(SITE.lotFee)} lot fee).</div>
       </div>
       <div class="card" style="margin-bottom:16px">
@@ -98,7 +103,7 @@ function render() {
     </div>
   </div>
   <div class="section-title">Similar items</div>
-  <div class="grid">${ITEMS.filter(i => i.category === it.category && i.id !== it.id && i.endsAt > Date.now()).slice(0, 5).map(itemCard).join("")}</div>`;
+  <div class="ac-grid">${ITEMS.filter(i => i.category === it.category && i.id !== it.id && Bids.state(i).endsAt > Date.now()).slice(0, 5).map(i => itemCard(i)).join("")}</div>`;
 
   qsa("[data-img]").forEach(t => t.onclick = () => {
     qs("#mainImg").innerHTML = show(angles[+t.dataset.img]);
@@ -117,6 +122,8 @@ function render() {
       render();
     } catch (er) { toast(er.message, "error"); }
   };
+  const en = qs("#endNow");
+  if (en) en.onclick = () => { if (confirm("¿Terminar esta subasta ahora? El mejor postor la gana.")) { Bids.endNow(raw); Orders.settle(); toast("Subasta terminada"); render(); } };
   qs("#share").onclick = async () => {
     const data = { title: it.title, url: location.href };
     if (navigator.share) { try { await navigator.share(data); } catch {} }
@@ -125,6 +132,7 @@ function render() {
 }
 // Re-render watch button label after toggle
 document.addEventListener("click", e => { if (e.target.closest(".bid-box [data-watch]") && raw) setTimeout(render, 0); });
+document.addEventListener("njb:refresh", () => raw && render());
 </script>
 </body>
 </html>

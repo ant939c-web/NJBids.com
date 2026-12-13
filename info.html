@@ -40,6 +40,12 @@ const PAGES = {
       <button class="btn btn-primary">Send</button></form>`],
   locations: ["Locations & Hours", LOCATIONS.map(l => `<div class="card" style="margin-bottom:12px"><h2 style="margin-top:0">${l.label}</h2><p>${l.address}<br>${l.city}, ${l.state} ${l.zip}<br>${l.hours}</p>
     <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${l.lat},${l.lng}">Directions</a> <a class="btn btn-primary btn-sm" href="search.html?loc=${l.id}">Shop ${l.city}</a></div>`).join("")],
+  fees: ["Understanding Fees", `
+    <h2>Buyer's premium &amp; lot fee</h2><p>Every winning bid includes a ${prem} buyer's premium and a ${fmt2(SITE.lotFee)} lot fee per item, plus New Jersey sales tax.</p>
+    <h2>Relisting fee</h2><p>If you cancel an item you won, you're refunded the purchase and a relisting fee of ${Math.round(SITE.relistingFeeRate * 100)}% of the winning bid (minimum ${fmt2(SITE.relistingFeeMin)}) is added to your account.</p>
+    <h2>Missed pickups</h2><p>Items must be picked up within ${SITE.pickupDays} days of winning. Items not picked up in time are forfeited without refund.</p>
+    <h2>Account standing</h2><p>While you have unpaid fees your account is in <b>poor standing</b> and you can't place new bids. Pay your fees from <a href="account.html#fees">My Account → Fees</a> to get back to bidding.</p>
+    <h2>Fee waivers</h2><p>Customers in good standing may have fees waived at our discretion. Contact us if you think a fee was added by mistake.</p>`],
   accessibility: ["Accessibility", `<p>We want everyone to be able to use ${SITE.name}. Our site supports keyboard navigation, screen readers, dark mode and scalable text.</p><p>If you have trouble using any part of the site or need help at pickup, contact us at <a href="mailto:${SITE.email}">${SITE.email}</a> and we'll assist you.</p>`],
   careers: ["Careers", `<p>Join our team! We're hiring warehouse associates, listers, photographers and customer service representatives.</p><p>Send your resume to <a href="mailto:${SITE.email}">${SITE.email}</a>.</p>`],
   estate: ["Estate Sales", `<p>Handling an estate or downsizing? We can catalog, photograph and auction the contents online, reaching thousands of local bidders.</p><p>Contact us for a free consultation.</p>`],

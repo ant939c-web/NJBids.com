@@ -43,7 +43,7 @@
           </select>
         </div>
       </div>
-      <div class="grid" id="grid"></div>
+      <div class="ac-grid" id="grid"></div>
       <div class="pager" id="pager"></div>
     </section>
   </div>
@@ -153,11 +153,12 @@ qs("#openFilters").onclick = () => qs("#filters").classList.add("open");
 qs("#closeFilters").onclick = () => qs("#filters").classList.remove("open");
 qs("#saveSearch").onclick = () => {
   if (!Auth.current()) { toast("Log in to save searches"); return; }
-  const saved = Store.get("searches", []);
+  const saved = U.get("searches", []);
   const name = S.q || (S.cats.map(c => catById(c).name).join(", ") || "All items") + (S.loc !== "all" ? " — " + locById(S.loc).label : "");
   saved.push({ name, url: location.pathname.split("/").pop() + location.search, time: Date.now() });
-  Store.set("searches", saved); toast("Search saved");
+  U.set("searches", saved); toast("Search saved");
 };
+document.addEventListener("njb:refresh", render);
 render();
 </script>
 </body>

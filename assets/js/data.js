@@ -13,6 +13,10 @@ const SITE = {
   buyerPremium: 0.15,     // 15% buyer premium
   salesTax: 0.06625,      // NJ sales tax
   lotFee: 1.00,           // per-item handling fee
+  relistingFeeRate: 0.05, // fee charged when a buyer cancels a won item (5% of the bid)
+  relistingFeeMin: 0.05,
+  pickupDays: 7,          // days to pick up won items
+  returnDays: 7,          // days to return an item after pickup
   social: {
     facebook: "https://facebook.com/",
     instagram: "https://instagram.com/",
