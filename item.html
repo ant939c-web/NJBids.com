@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Item — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container" id="root"></main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+App.init();
+const raw = ITEMS.find(i => i.id === +param("id"));
+const root = qs("#root");
+if (!raw) {
+  root.innerHTML = `<div class="empty"><h2>Item not found</h2><a class="btn btn-primary" href="search.html">Browse auctions</a></div>`;
+} else {
+  document.title = raw.title + " — NJBids";
+  render();
+}
+
+function render() {
+  const it = Bids.state(raw);
+  const cat = catById(it.category), loc = locById(it.location);
+  const u = Auth.current();
+  const ended = Date.now() > it.endsAt;
+  const min = it.bids === 0 ? it.bid : Bids.minNext(it.bid);
+  const leading = u && it.leader === u.email;
+  const outbid = u && it.leader === "other" && (it.history || []).some(h => h.who === "you");
+  const total = it.bid * (1 + SITE.buyerPremium) + SITE.lotFee;
+  const angles = [it.icon, "📦", "🏷️", "🔍"];
+  root.innerHTML = `
+  <div class="crumbs"><a href="index.html">Home</a> › <a href="search.html?loc=${loc.id}">${loc.label}</a> › <a href="search.html?loc=${loc.id}&cat=${cat.id}">${cat.name}</a></div>
+  <div class="item-layout">
+    <div class="gallery">
+      <div class="main" id="mainImg" style="background:${cat.bg}">${it.icon}</div>
+      <div class="thumbs">${angles.map((a, i) => `<div style="background:${cat.bg}" class="${i ? "" : "active"}" data-img="${a}">${a}</div>`).join("")}</div>
+    </div>
+    <div class="item-info">
+      <h1>${esc(it.title)}</h1>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px">
+        <span class="cond ${condClass(it.condition)}">${it.condition}</span>
+        <span class="stars">${"★".repeat(Math.round(it.rating))}${"☆".repeat(5 - Math.round(it.rating))}</span>
+        <span style="color:var(--muted)">Lot #${it.id}</span>
+      </div>
+      <div class="card bid-box">
+        ${leading ? `<div class="notice" style="background:#e8f5ec;border-color:#9fd3af;color:#1d7a3b;margin-bottom:10px">✔ You're the highest bidder${it.max ? ` (your max: ${fmt(it.max)})` : ""}</div>` : ""}
+        ${outbid ? `<div class="notice" style="margin-bottom:10px;background:#fde7e7;border-color:#f2b1b1;color:#a11">You've been outbid. Bid again to take the lead!</div>` : ""}
+        <div style="font-size:12px;color:var(--muted)">${ended ? "Winning Bid" : "Current Bid"}</div>
+        <div class="big">${fmt(it.bid)}</div>
+        <div class="bid-stats">
+          <div>Retail Price<b>${fmt(it.retail)}</b></div>
+          <div>Bids<b>${it.bids}</b></div>
+          <div>Time Left<b class="timer" data-ends="${it.endsAt}">${timeLeft(it.endsAt)}</b></div>
+        </div>
+        ${ended ? `<div class="notice">This auction has ended.</div>` : `
+        <form class="bid-form" id="bidForm">
+          <input type="number" id="amt" min="${min}" step="1" value="${min}" aria-label="Your max bid">
+          <button class="btn btn-primary">Place Bid</button>
+        </form>
+        <div style="font-size:12px;color:var(--muted);margin-top:6px">Enter ${fmt(min)} or more. We'll bid automatically up to your maximum.</div>
+        <div class="quick-bids">${[min, Bids.minNext(min), Bids.minNext(Bids.minNext(min)) + 5].map(v => `<button type="button" data-q="${v}">${fmt(v)}</button>`).join("")}</div>`}
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn btn-outline btn-block btn-sm" data-watch="${it.id}" style="text-transform:none">${Watch.has(it.id) ? "♥ Watching" : "♡ Add to Watchlist"}</button>
+          <button class="btn btn-outline btn-block btn-sm" id="share" style="text-transform:none">Share</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-top:12px">Est. total at current bid: <b>${fmt2(total)}</b> + tax (includes ${Math.round(SITE.buyerPremium * 100)}% buyer premium and ${fmt2(SITE.lotFee)} lot fee).</div>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <h3 style="margin-top:0;font-size:15px">Pickup</h3>
+        <div style="font-size:14px"><b>${loc.label}</b><br>${loc.address}, ${loc.city}, ${loc.state} ${loc.zip}<br><span style="color:var(--muted)">${loc.hours} · Pick up within 7 days of winning</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="item-layout" style="margin-top:20px">
+    <div class="card">
+      <h3 style="margin-top:0">Description</h3>
+      <p style="font-size:14px">${esc(it.description)}</p>
+      <table class="spec">
+        <tr><td>Brand</td><td>${esc(it.brand)}</td></tr>
+        <tr><td>Category</td><td>${cat.name}</td></tr>
+        <tr><td>Condition</td><td>${it.condition}</td></tr>
+        <tr><td>Retail Price</td><td>${fmt(it.retail)}</td></tr>
+        <tr><td>Auction Ends</td><td>${new Date(it.endsAt).toLocaleString()}</td></tr>
+        <tr><td>Location</td><td>${loc.label}</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Bid History</h3>
+      ${(it.history || []).length ? `<ul class="history">${it.history.map(h => `<li><span>${h.who === "you" ? "<b>You</b>" : esc(h.who)}</span><span>${fmt(h.amount)}</span><span style="color:var(--muted)">${new Date(h.time).toLocaleTimeString()}</span></li>`).join("")}</ul>`
+        : `<p style="font-size:14px;color:var(--muted)">${it.bids ? it.bids + " bid(s) placed by other bidders." : "No bids yet — be the first!"}</p>`}
+    </div>
+  </div>
+  <div class="section-title">Similar items</div>
+  <div class="grid">${ITEMS.filter(i => i.category === it.category && i.id !== it.id && i.endsAt > Date.now()).slice(0, 5).map(itemCard).join("")}</div>`;
+
+  qsa("[data-img]").forEach(t => t.onclick = () => {
+    qs("#mainImg").textContent = t.dataset.img;
+    qsa("[data-img]").forEach(x => x.classList.toggle("active", x === t));
+  });
+  qsa("[data-q]").forEach(b => b.onclick = () => qs("#amt").value = b.dataset.q);
+  const f = qs("#bidForm");
+  if (f) f.onsubmit = e => {
+    e.preventDefault();
+    if (!Auth.current()) { location.href = "login.html?next=" + encodeURIComponent("item.html?id=" + raw.id); return; }
+    const amt = +qs("#amt").value;
+    if (!confirm(`Confirm your max bid of ${fmt(amt)}?\nBids are binding.`)) return;
+    try {
+      const r = Bids.place(raw, amt);
+      toast(r.outbid ? `Another bidder has a higher max. Current bid: ${fmt(r.bid)}` : "Bid placed — you're the highest bidder!", r.outbid ? "error" : "");
+      render();
+    } catch (er) { toast(er.message, "error"); }
+  };
+  qs("#share").onclick = async () => {
+    const data = { title: it.title, url: location.href };
+    if (navigator.share) { try { await navigator.share(data); } catch {} }
+    else { await navigator.clipboard.writeText(location.href); toast("Link copied"); }
+  };
+}
+// Re-render watch button label after toggle
+document.addEventListener("click", e => { if (e.target.closest(".bid-box [data-watch]") && raw) setTimeout(render, 0); });
+</script>
+</body>
+</html>

@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Account — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container">
+  <div class="account-layout">
+    <aside class="card account-side" id="side"></aside>
+    <section class="account-main" id="view"></section>
+  </div>
+</main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+if (App.requireAuth()) {
+App.init();
+
+const STATES = ["AL","AK","AZ","AR","CA","CO","CT","DE","DC","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC","SD","TN","TX","UT","VT","VA","WA","WV","WI","WY"];
+const view = qs("#view");
+const me = () => Auth.current();
+
+/* ---------- Bid buckets ---------- */
+function buckets() {
+  const u = me(); const now = Date.now();
+  const mine = Bids.mine();
+  return {
+    active: mine.filter(i => i.endsAt > now),
+    winning: mine.filter(i => i.endsAt > now && i.leader === u.email),
+    outbid: mine.filter(i => i.endsAt > now && i.leader !== u.email),
+    won: mine.filter(i => i.endsAt <= now && i.leader === u.email),
+    lost: mine.filter(i => i.endsAt <= now && i.leader !== u.email),
+    watchlist: Watch.list().map(id => ITEMS.find(i => i.id === id)).filter(Boolean).map(i => Bids.state(i))
+  };
+}
+const totalOf = i => { const sub = i.bid * (1 + SITE.buyerPremium) + SITE.lotFee; return { sub, tax: sub * SITE.salesTax, total: sub * (1 + SITE.salesTax) }; };
+
+function itemsTable(list, empty, mode) {
+  if (!list.length) return `<div class="panel empty"><div style="font-size:40px">📭</div><p>${empty}</p><a class="btn btn-primary" href="search.html">Browse Auctions</a></div>`;
+  const u = me();
+  return `<div class="panel" style="overflow-x:auto"><table class="table"><thead><tr><th></th><th>Item</th><th>Current Bid</th><th class="hide-sm">Your Max</th><th>${mode === "ended" ? "Ended" : "Time Left"}</th><th>Status</th></tr></thead><tbody>
+  ${list.map(i => {
+    const cat = catById(i.category);
+    const st = i.leader === u.email ? (i.endsAt > Date.now() ? '<span class="status win">Winning</span>' : '<span class="status win">Won</span>')
+      : i.leader === "other" ? (i.endsAt > Date.now() ? '<span class="status out">Outbid</span>' : '<span class="status out">Lost</span>') : '<span class="status pend">No bid</span>';
+    return `<tr><td><div class="thumb" style="background:${cat.bg}">${i.icon}</div></td>
+      <td><a href="item.html?id=${i.id}" style="color:var(--text)">${esc(i.title)}</a><div style="font-size:11px;color:var(--muted)">Lot #${i.id} · ${locById(i.location).label}</div></td>
+      <td><b>${fmt(i.bid)}</b></td><td class="hide-sm">${i.max && i.leader === u.email ? fmt(i.max) : "—"}</td>
+      <td>${mode === "ended" ? new Date(i.endsAt).toLocaleDateString() : `<span class="timer" data-ends="${i.endsAt}">${timeLeft(i.endsAt)}</span>`}</td>
+      <td>${st}</td></tr>`;
+  }).join("")}</tbody></table></div>`;
+}
+
+/* ---------- Views ---------- */
+const VIEWS = {
+  active() {
+    const b = buckets();
+    return `<h1>My Auctions</h1>
+    <div class="kpis">
+      <div class="kpi"><small>Active</small><b>${b.active.length}</b></div>
+      <div class="kpi"><small>Winning</small><b style="color:#1d7a3b">${b.winning.length}</b></div>
+      <div class="kpi"><small>Outbid</small><b style="color:var(--red)">${b.outbid.length}</b></div>
+      <div class="kpi"><small>Watchlist</small><b>${b.watchlist.length}</b></div>
+    </div>
+    <h1 style="font-size:15px">Active Bids</h1>${itemsTable(b.active, "You have no active bids.")}`;
+  },
+  outbid() { return `<h1>Outbid</h1>` + itemsTable(buckets().outbid, "You haven't been outbid on anything. Nice!"); },
+  winning() { return `<h1>Winning</h1>` + itemsTable(buckets().winning, "You're not currently winning any auctions."); },
+  won() { return `<h1>Won</h1>` + itemsTable(buckets().won, "No won items yet. Auctions you win appear here after they close.", "ended"); },
+  lost() { return `<h1>Lost</h1>` + itemsTable(buckets().lost, "No lost auctions.", "ended"); },
+  watchlist() {
+    const l = buckets().watchlist;
+    return `<h1>Watchlist</h1>` + (l.length ? `<div class="grid">${l.map(itemCard).join("")}</div>`
+      : `<div class="panel empty"><div style="font-size:40px">♡</div><p>Tap the heart on any item to add it to your watchlist.</p><a class="btn btn-primary" href="search.html">Browse Auctions</a></div>`);
+  },
+  pickups() {
+    const won = buckets().won; const picked = Store.get("picked", []);
+    const ready = won.filter(i => !picked.includes(i.id));
+    const appts = Store.get("appts", []);
+    return `<h1>Pick Ups</h1>
+    <div class="panel"><h2>Items ready for pickup</h2><p class="sub">Schedule a pickup within 7 days of winning.</p>
+      ${ready.length ? ready.map(i => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px"><span>${i.icon} ${esc(i.title)}</span><span>${locById(i.location).label}</span></div>`).join("") + `<a class="btn btn-primary" style="margin-top:14px" href="#appointments">Schedule Pickup</a>`
+        : `<p style="color:var(--muted);font-size:14px">No items waiting for pickup.</p>`}
+    </div>
+    <div class="panel"><h2>Upcoming appointments</h2><p class="sub">${appts.length ? "" : "None scheduled."}</p>${apptList(appts)}</div>`;
+  },
+  appointments() {
+    const appts = Store.get("appts", []);
+    const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() + i + 1); return d; }).filter(d => d.getDay() !== 0);
+    const times = ["9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM"];
+    return `<h1>Appointments</h1>
+    <div class="panel"><h2>Book a pickup appointment</h2><p class="sub">Choose a location, day and time.</p>
+      <div class="row row-2"><div class="field"><label>Location</label><select id="apLoc">${LOCATIONS.map(l => `<option value="${l.id}" ${l.id === App.location() ? "selected" : ""}>${l.label} — ${l.address}</option>`).join("")}</select></div>
+      <div class="field"><label>Day</label><select id="apDay">${days.map(d => `<option value="${d.toDateString()}">${d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}</option>`).join("")}</select></div></div>
+      <div class="slots" id="slots">${times.map(t => `<button type="button" data-slot="${t}">${t}</button>`).join("")}</div>
+      <button class="btn btn-primary btn-block" id="book" style="margin-top:14px">Confirm Appointment</button>
+    </div>
+    <div class="panel"><h2>Your appointments</h2><p class="sub">${appts.length ? "" : "None scheduled."}</p>${apptList(appts)}</div>`;
+  },
+  receipts() {
+    const won = buckets().won;
+    return `<h1>Receipts</h1>` + (won.length ? `<div class="panel" style="overflow-x:auto"><table class="table"><thead><tr><th>Lot</th><th>Item</th><th>Bid</th><th class="hide-sm">Premium + Fee</th><th class="hide-sm">Tax</th><th>Total</th></tr></thead><tbody>
+      ${won.map(i => { const t = totalOf(i); return `<tr><td>#${i.id}</td><td>${esc(i.title)}</td><td>${fmt2(i.bid)}</td><td class="hide-sm">${fmt2(t.sub - i.bid)}</td><td class="hide-sm">${fmt2(t.tax)}</td><td><b>${fmt2(t.total)}</b></td></tr>`; }).join("")}
+      </tbody></table><button class="btn btn-outline btn-sm" onclick="print()" style="margin-top:12px">Print</button></div>`
+      : `<div class="panel empty"><p>No receipts yet.</p></div>`);
+  },
+  purchases() {
+    const won = buckets().won; const saved = won.reduce((s, i) => s + (i.retail - totalOf(i).total), 0);
+    return `<h1>Purchases</h1>
+    <div class="kpis"><div class="kpi"><small>Items won</small><b>${won.length}</b></div><div class="kpi"><small>Total spent</small><b>${fmt2(won.reduce((s, i) => s + totalOf(i).total, 0))}</b></div>
+    <div class="kpi"><small>Retail value</small><b>${fmt(won.reduce((s, i) => s + i.retail, 0))}</b></div><div class="kpi"><small>You saved</small><b style="color:#1d7a3b">${fmt2(Math.max(0, saved))}</b></div></div>`
+      + itemsTable(won, "No purchases yet.", "ended");
+  },
+  returns() {
+    const won = buckets().won; const rets = Store.get("returns", []);
+    return `<h1>Returns</h1>
+    <div class="panel"><h2>Request a return</h2><p class="sub">Eligible items may be returned within 7 days of pickup for a full refund.</p>
+      ${won.length ? `<form id="retForm"><div class="field"><label>Item</label><select id="retItem">${won.map(i => `<option value="${i.id}">#${i.id} — ${esc(i.title)}</option>`).join("")}</select></div>
+      <div class="field"><label>Reason</label><select id="retReason"><option>Item not as described</option><option>Missing parts</option><option>Damaged</option><option>Doesn't work</option><option>Changed my mind</option></select></div>
+      <div class="field"><label>Details</label><textarea id="retNote"></textarea></div><button class="btn btn-primary">Submit Return</button></form>`
+        : `<p style="color:var(--muted);font-size:14px">You have no purchases eligible for return.</p>`}</div>
+    <div class="panel"><h2>Return history</h2><p class="sub">${rets.length ? "" : "No returns."}</p>
+      ${rets.map(r => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px"><span>#${r.id} — ${esc(r.reason)}</span><span class="status pend">Pending</span></div>`).join("")}</div>`;
+  },
+  fees() {
+    return `<h1>Fees</h1><div class="panel"><h2>Fee schedule</h2><p class="sub">Fees added to every winning bid.</p>
+    <table class="spec"><tr><td>Buyer premium</td><td>${Math.round(SITE.buyerPremium * 100)}% of winning bid</td></tr>
+    <tr><td>Lot fee</td><td>${fmt2(SITE.lotFee)} per item</td></tr><tr><td>Sales tax</td><td>${(SITE.salesTax * 100).toFixed(3)}% (NJ)</td></tr>
+    <tr><td>Missed pickup</td><td>Items not collected within 7 days are forfeited</td></tr></table>
+    <h2 style="margin-top:20px">Example</h2><p style="font-size:14px">Winning bid $20.00 + premium ${fmt2(20 * SITE.buyerPremium)} + lot fee ${fmt2(SITE.lotFee)} + tax = <b>${fmt2((20 * (1 + SITE.buyerPremium) + SITE.lotFee) * (1 + SITE.salesTax))}</b></p></div>`;
+  },
+  profile() {
+    const u = me();
+    return `<h1>Profile Details</h1>
+    <form class="panel" id="pForm"><h2>Update Personal Info</h2><p class="sub">Change your name or address</p>
+      <div class="row row-3"><div class="field"><label>First Name</label><input id="firstName" value="${esc(u.firstName)}"></div>
+        <div class="field"><label>Last Name</label><input id="lastName" value="${esc(u.lastName)}"></div>
+        <div class="field"><label>Birthdate</label><input id="birthday" type="date" value="${esc(u.birthday)}"></div></div>
+      <div class="row row-21"><div class="field"><label>Address</label><input id="address" placeholder="ex. 123 Main St" value="${esc(u.address)}"></div>
+        <div class="field"><label>Apt #, Unit #, Suite #, etc...</label><input id="apt" placeholder="ex. Suite 204" value="${esc(u.apt)}"></div></div>
+      <div class="row row-3"><div class="field"><label>City</label><input id="city" placeholder="ex. Cherry Hill" value="${esc(u.city)}"></div>
+        <div class="field"><label>State</label><select id="state"><option value="">ex. NJ</option>${STATES.map(s => `<option ${u.state === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div class="field"><label>Zip Code</label><input id="zip" placeholder="ex. 08002" inputmode="numeric" maxlength="10" value="${esc(u.zip)}"></div></div>
+      <p style="font-size:13px;margin:0 0 12px">The billing address for stored payment methods should be updated in the <a href="#wallet">Wallet</a>.</p>
+      <button class="btn btn-dark btn-block">Save Personal Info</button>
+    </form>
+    <div class="row row-2">
+      <div class="panel"><h2>Update Phone Number</h2><p class="sub">Change and re-verify your phone number</p>
+        <div class="field"><label>Phone</label><div style="display:flex;gap:10px;align-items:center"><input id="phone" type="tel" value="${esc(u.phone)}" readonly><a href="#" id="editPhone" style="font-size:12px;font-weight:600">Edit</a></div></div></div>
+      <div class="panel"><h2>Update Email</h2><p class="sub">To change your email, please <a href="#" data-help>submit a ticket</a> to our help desk.</p>
+        ${u.verified ? "" : `<a href="#" id="resend" style="font-size:12px;font-weight:700;text-decoration:none">✉ RESEND VERIFICATION EMAIL</a>`}
+        <div class="field" style="margin-top:12px"><label>Email</label><input value="${esc(u.email)}" readonly></div></div>
+    </div>
+    <div class="panel"><h2>Your Favorite Categories</h2><p class="sub">Select one or more options. This information will help us tailor offers for you.</p>
+      <div class="cats">${CATEGORIES.map(c => `<label class="cat"><input type="checkbox" data-fav="${c.id}" ${u.categories.includes(c.id) ? "checked" : ""}><span class="ic" style="background:${c.bg}">${c.icon}</span>${c.name}</label>`).join("")}</div></div>
+    <div class="panel"><h2 style="margin-bottom:14px">Your Preferred Shopping Location</h2>
+      <div class="loc-picker"><div class="loc-list"><div style="margin-bottom:6px">Select one option</div>
+        ${LOCATIONS.map(l => `<label><input type="radio" name="ploc" value="${l.id}" ${App.location() === l.id ? "checked" : ""}> ${l.label}</label>`).join("")}</div>
+        <div class="map-box"><iframe id="map" title="Map" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe></div></div></div>
+    <div class="panel"><h2>Delete My Account</h2><p class="sub">Click here to confirm you want to delete your account</p>
+      <button class="btn btn-outline btn-block" id="delAcct" style="text-transform:none">Delete My Account</button></div>`;
+  },
+  rewards() { return `<h1>Rewards <span class="badge-soon" style="font-size:10px;vertical-align:middle">Coming soon</span></h1><div class="panel empty"><div style="font-size:44px">🎁</div><p>Earn points every time you win. Our rewards program is launching soon!</p></div>`; },
+  password() {
+    return `<h1>Change Password</h1><form class="panel" id="pwForm" style="max-width:480px"><h2>Update your password</h2><p class="sub">Use at least 8 characters with a letter and a number.</p>
+      <div class="field"><label>Current Password</label><input type="password" id="cur" autocomplete="current-password"></div>
+      <div class="field"><label>New Password</label><input type="password" id="n1" autocomplete="new-password"></div>
+      <div class="field"><label>Confirm New Password</label><input type="password" id="n2" autocomplete="new-password"></div>
+      <div class="err" id="pwErr"></div><button class="btn btn-dark btn-block">Update Password</button></form>`;
+  },
+  wallet() {
+    const cards = Store.get("cards_" + me().email, []);
+    return `<h1>Wallet</h1>
+    <div class="panel"><h2>Saved payment methods</h2><p class="sub">Winning items are charged to your default card.</p>
+      ${cards.length ? cards.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)">
+        <span>💳 <b>${c.brand}</b> •••• ${c.last4} <span style="color:var(--muted);font-size:12px">exp ${c.exp}</span> ${i === 0 ? '<span class="status win">Default</span>' : ""}</span>
+        <button class="btn btn-sm btn-outline" data-rmcard="${i}" style="text-transform:none">Remove</button></div>`).join("") : `<p style="color:var(--muted);font-size:14px">No cards saved. Add a card to start bidding.</p>`}</div>
+    <form class="panel" id="cardForm"><h2>Add a card</h2><p class="sub">Demo only — connect a payment processor (e.g. Stripe) before going live. Full card numbers are never stored.</p>
+      <div class="field"><label>Card Number</label><input id="cnum" inputmode="numeric" placeholder="1234 5678 9012 3456" maxlength="19" autocomplete="cc-number"></div>
+      <div class="row row-3"><div class="field"><label>Expiry (MM/YY)</label><input id="cexp" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp"></div>
+        <div class="field"><label>CVC</label><input id="ccvc" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div>
+        <div class="field"><label>Billing Zip</label><input id="czip" inputmode="numeric" maxlength="10"></div></div>
+      <div class="err" id="cErr"></div><button class="btn btn-dark btn-block">Save Card</button></form>`;
+  },
+  communication() {
+    const p = me().prefs;
+    const row = (k, t, d) => `<label class="check" style="justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)"><span><b>${t}</b><br><span style="font-size:12px;color:var(--muted)">${d}</span></span><input type="checkbox" data-pref="${k}" ${p[k] ? "checked" : ""}></label>`;
+    return `<h1>Communication Preferences</h1><div class="panel">
+      ${row("outbid", "Outbid alerts", "Email me when someone outbids me")}
+      ${row("won", "Auction won", "Email me when I win an item")}
+      ${row("newsletter", "Deals & newsletter", "Weekly highlights and promotions")}
+      ${row("sms", "Text messages", "SMS alerts for outbids and pickup reminders")}</div>`;
+  },
+  searches() {
+    const s = Store.get("searches", []);
+    return `<h1>Saved Searches</h1><div class="panel">${s.length ? s.map((x, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)">
+      <a href="${esc(x.url)}">${esc(x.name)}</a><button class="btn btn-sm btn-outline" data-rmsearch="${i}" style="text-transform:none">Delete</button></div>`).join("")
+      : `<p style="color:var(--muted);font-size:14px">No saved searches. Use “Save search” on the auctions page.</p>`}</div>`;
+  }
+};
+
+function apptList(appts) {
+  return appts.map((a, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px">
+    <span>📅 <b>${a.day}</b> at ${a.time} — ${locById(a.loc).label}</span><button class="btn btn-sm btn-outline" data-cancel="${i}" style="text-transform:none">Cancel</button></div>`).join("");
+}
+
+/* ---------- Router ---------- */
+function route() {
+  const key = location.hash.slice(1) || "profile";
+  const fn = VIEWS[key] || VIEWS.profile;
+  qs("#side").innerHTML = accountNavHTML(key);
+  view.innerHTML = fn();
+  document.title = (qs("h1", view)?.textContent || "My Account") + " — NJBids";
+  bind(key);
+  scrollTo({ top: 0 });
+}
+addEventListener("hashchange", route);
+
+function bind(key) {
+  const u = me();
+  if (key === "profile") {
+    const map = () => { const l = locById(App.location()); qs("#map").src = `https://maps.google.com/maps?q=${l.lat},${l.lng}&z=10&output=embed`; };
+    map();
+    qs("#pForm").onsubmit = e => {
+      e.preventDefault();
+      const v = id => qs("#" + id).value.trim();
+      if (!v("firstName") || !v("lastName")) return toast("First and last name are required", "error");
+      if (v("zip") && !/^\d{5}(-\d{4})?$/.test(v("zip"))) return toast("Please enter a valid zip code", "error");
+      Auth.update({ firstName: v("firstName"), lastName: v("lastName"), birthday: v("birthday"), address: v("address"), apt: v("apt"), city: v("city"), state: v("state"), zip: v("zip") });
+      toast("Personal info saved");
+    };
+    qs("#editPhone").onclick = e => {
+      e.preventDefault();
+      const p = prompt("Enter your new phone number:", u.phone || "");
+      if (p && p.replace(/\D/g, "").length >= 10) { Auth.update({ phone: p }); qs("#phone").value = p; toast("Phone updated — verification code sent"); }
+      else if (p) toast("Please enter a valid phone number", "error");
+    };
+    const r = qs("#resend"); if (r) r.onclick = e => { e.preventDefault(); toast("Verification email sent to " + u.email); };
+    qsa("[data-fav]").forEach(c => c.onchange = () => { Auth.update({ categories: qsa("[data-fav]:checked").map(x => x.dataset.fav) }); toast("Favorites saved"); });
+    qsa("[name=ploc]").forEach(r => r.onchange = () => { App.setLocation(r.value); map(); toast("Preferred location updated"); });
+    qs("#delAcct").onclick = () => {
+      if (prompt('Type DELETE to permanently delete your account.') === "DELETE") { Auth.remove(); location.href = "index.html"; }
+    };
+  }
+  if (key === "password") qs("#pwForm").onsubmit = async e => {
+    e.preventDefault();
+    const err = m => qs("#pwErr").textContent = m;
+    if (u.pw && u.pw !== await Auth.hash(qs("#cur").value)) return err("Current password is incorrect.");
+    const n = qs("#n1").value;
+    if (n.length < 8 || !/\d/.test(n) || !/[a-z]/i.test(n)) return err("New password must be 8+ characters with a letter and a number.");
+    if (n !== qs("#n2").value) return err("Passwords do not match.");
+    Auth.update({ pw: await Auth.hash(n) }); e.target.reset(); err(""); toast("Password updated");
+  };
+  if (key === "wallet") {
+    const k = "cards_" + u.email;
+    qs("#cnum").oninput = e => e.target.value = e.target.value.replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim();
+    qs("#cardForm").onsubmit = e => {
+      e.preventDefault();
+      const num = qs("#cnum").value.replace(/\D/g, ""), exp = qs("#cexp").value;
+      const luhn = n => [...n].reverse().reduce((s, d, i) => { d = +d; if (i % 2) { d *= 2; if (d > 9) d -= 9; } return s + d; }, 0) % 10 === 0;
+      if (num.length < 13 || !luhn(num)) return qs("#cErr").textContent = "Invalid card number.";
+      if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(exp)) return qs("#cErr").textContent = "Invalid expiry date.";
+      if (!/^\d{3,4}$/.test(qs("#ccvc").value)) return qs("#cErr").textContent = "Invalid CVC.";
+      const brand = /^4/.test(num) ? "Visa" : /^5[1-5]|^2/.test(num) ? "Mastercard" : /^3[47]/.test(num) ? "Amex" : /^6/.test(num) ? "Discover" : "Card";
+      const cards = Store.get(k, []); cards.push({ brand, last4: num.slice(-4), exp }); Store.set(k, cards);
+      toast("Card saved"); route();
+    };
+    qsa("[data-rmcard]").forEach(b => b.onclick = () => { const c = Store.get(k, []); c.splice(+b.dataset.rmcard, 1); Store.set(k, c); route(); });
+  }
+  if (key === "communication") qsa("[data-pref]").forEach(c => c.onchange = () => { Auth.update({ prefs: { ...me().prefs, [c.dataset.pref]: c.checked } }); toast("Preferences saved"); });
+  if (key === "searches") qsa("[data-rmsearch]").forEach(b => b.onclick = () => { const s = Store.get("searches", []); s.splice(+b.dataset.rmsearch, 1); Store.set("searches", s); route(); });
+  if (key === "appointments") {
+    let slot = null;
+    qsa("[data-slot]").forEach(b => b.onclick = () => { slot = b.dataset.slot; qsa("[data-slot]").forEach(x => x.classList.toggle("sel", x === b)); });
+    qs("#book").onclick = () => {
+      if (!slot) return toast("Please pick a time", "error");
+      const a = Store.get("appts", []); a.push({ loc: qs("#apLoc").value, day: qs("#apDay").value, time: slot }); Store.set("appts", a);
+      Store.set("picked", [...Store.get("picked", []), ...buckets().won.map(i => i.id)]);
+      toast("Appointment confirmed"); route();
+    };
+  }
+  if (key === "returns" && qs("#retForm")) qs("#retForm").onsubmit = e => {
+    e.preventDefault();
+    const r = Store.get("returns", []); r.push({ id: qs("#retItem").value, reason: qs("#retReason").value, note: qs("#retNote").value, time: Date.now() });
+    Store.set("returns", r); toast("Return request submitted"); route();
+  };
+  qsa("[data-cancel]").forEach(b => b.onclick = () => { const a = Store.get("appts", []); a.splice(+b.dataset.cancel, 1); Store.set("appts", a); toast("Appointment cancelled"); route(); });
+}
+route();
+}
+</script>
+</body>
+</html>

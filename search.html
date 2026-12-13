@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Browse Auctions — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container wide">
+  <div class="search-layout">
+    <aside class="card filters" id="filters">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3>Filters</h3>
+        <a href="#" id="clear" style="font-size:12px">Clear all</a>
+      </div>
+      <div class="filter-group"><h3>Location</h3><div id="fLoc"></div></div>
+      <div class="filter-group"><h3>Category</h3><div id="fCat"></div></div>
+      <div class="filter-group"><h3>Condition</h3><div id="fCond"></div></div>
+      <div class="filter-group"><h3>Current Bid</h3>
+        <div style="display:flex;gap:8px"><input type="number" id="pMin" placeholder="Min" min="0"><input type="number" id="pMax" placeholder="Max" min="0"></div></div>
+      <div class="filter-group"><h3>Closing</h3><div id="fTime"></div></div>
+      <button class="btn btn-primary btn-block filter-toggle" id="closeFilters">Show results</button>
+    </aside>
+
+    <section>
+      <div class="results-head">
+        <div>
+          <h1 id="heading"></h1>
+          <div style="font-size:13px;color:var(--muted)" id="count"></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn btn-outline btn-sm filter-toggle" id="openFilters">Filters</button>
+          <button class="btn btn-outline btn-sm" id="saveSearch" style="text-transform:none">☆ Save search</button>
+          <select id="sort" aria-label="Sort">
+            <option value="ending">Ending Soonest</option>
+            <option value="newest">Newly Listed</option>
+            <option value="low">Current Bid: Low to High</option>
+            <option value="high">Current Bid: High to Low</option>
+            <option value="retail">Retail Price: High to Low</option>
+            <option value="bids">Most Bids</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid" id="grid"></div>
+      <div class="pager" id="pager"></div>
+    </section>
+  </div>
+</main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+App.init();
+const PER = 40;
+const url = new URL(location.href);
+const S = {
+  q: url.searchParams.get("q") || "",
+  loc: url.searchParams.get("loc") || App.location(),
+  cats: (url.searchParams.get("cat") || "").split(",").filter(Boolean),
+  conds: (url.searchParams.get("cond") || "").split(",").filter(Boolean),
+  min: url.searchParams.get("min") || "", max: url.searchParams.get("max") || "",
+  time: url.searchParams.get("time") || "",
+  sort: url.searchParams.get("sort") || "ending",
+  page: +(url.searchParams.get("page") || 1)
+};
+if (S.loc !== "all") App.setLocation(S.loc);
+
+function sync() {
+  const u = new URL(location.pathname, location.origin);
+  const set = (k, v) => { if (v && v.length) u.searchParams.set(k, Array.isArray(v) ? v.join(",") : v); };
+  set("q", S.q); set("loc", S.loc); set("cat", S.cats); set("cond", S.conds); set("min", S.min); set("max", S.max);
+  set("time", S.time); if (S.sort !== "ending") set("sort", S.sort); if (S.page > 1) set("page", String(S.page));
+  history.replaceState(null, "", u.pathname + u.search);
+}
+
+function base() {
+  const words = S.q.toLowerCase().split(/\s+/).filter(Boolean);
+  return ITEMS.map(i => Bids.state(i)).filter(i =>
+    i.endsAt > Date.now() &&
+    (S.loc === "all" || i.location === S.loc) &&
+    words.every(w => (i.title + " " + catById(i.category).name).toLowerCase().includes(w)));
+}
+function apply(list) {
+  const h = 3600000;
+  return list.filter(i =>
+    (!S.cats.length || S.cats.includes(i.category)) &&
+    (!S.conds.length || S.conds.includes(i.condition)) &&
+    (!S.min || i.bid >= +S.min) && (!S.max || i.bid <= +S.max) &&
+    (!S.time || i.endsAt - Date.now() <= +S.time * h));
+}
+function sortList(l) {
+  const f = { ending: (a, b) => a.endsAt - b.endsAt, newest: (a, b) => b.id - a.id, low: (a, b) => a.bid - b.bid,
+    high: (a, b) => b.bid - a.bid, retail: (a, b) => b.retail - a.retail, bids: (a, b) => b.bids - a.bids }[S.sort];
+  return l.sort(f);
+}
+
+function renderFilters(b) {
+  qs("#fLoc").innerHTML = [["all", "All locations"], ...LOCATIONS.map(l => [l.id, l.label])].map(([id, n]) =>
+    `<label><span><input type="radio" name="loc" value="${id}" ${S.loc === id ? "checked" : ""}> ${n}</span></label>`).join("");
+  qs("#fCat").innerHTML = CATEGORIES.map(c => {
+    const n = b.filter(i => i.category === c.id).length;
+    return `<label><span><input type="checkbox" data-cat="${c.id}" ${S.cats.includes(c.id) ? "checked" : ""}> ${c.name}</span><span class="cnt">${n}</span></label>`;
+  }).join("");
+  qs("#fCond").innerHTML = CONDITIONS.map(c => {
+    const n = b.filter(i => i.condition === c).length;
+    return `<label><span><input type="checkbox" data-cond="${c}" ${S.conds.includes(c) ? "checked" : ""}> ${c}</span><span class="cnt">${n}</span></label>`;
+  }).join("");
+  qs("#fTime").innerHTML = [["", "Any time"], ["1", "Within 1 hour"], ["6", "Within 6 hours"], ["24", "Within 24 hours"], ["48", "Within 2 days"]].map(([v, n]) =>
+    `<label><span><input type="radio" name="time" value="${v}" ${S.time === v ? "checked" : ""}> ${n}</span></label>`).join("");
+  qs("#pMin").value = S.min; qs("#pMax").value = S.max;
+}
+
+function render() {
+  const b = base();
+  const list = sortList(apply(b));
+  const pages = Math.max(1, Math.ceil(list.length / PER));
+  S.page = Math.min(S.page, pages);
+  const loc = S.loc === "all" ? null : locById(S.loc);
+  qs("#heading").textContent = S.q ? `Results for “${S.q}”` : (loc ? `${loc.city}, ${loc.state}` : "All Locations");
+  qs("#count").textContent = `${list.length.toLocaleString()} items` + (S.q && loc ? ` in ${loc.label}` : "");
+  qs("#sort").value = S.sort;
+  const pageItems = list.slice((S.page - 1) * PER, S.page * PER);
+  qs("#grid").innerHTML = pageItems.length ? pageItems.map(itemCard).join("")
+    : `<div class="empty" style="grid-column:1/-1"><div style="font-size:48px">🔍</div><h3>No items found</h3><p>Try removing filters or searching a different location.</p></div>`;
+  let ph = "";
+  if (pages > 1) {
+    ph += `<button data-page="${S.page - 1}" ${S.page === 1 ? "disabled" : ""}>‹</button>`;
+    for (let p = 1; p <= pages; p++) {
+      if (p === 1 || p === pages || Math.abs(p - S.page) <= 2) ph += `<button data-page="${p}" class="${p === S.page ? "active" : ""}">${p}</button>`;
+      else if (Math.abs(p - S.page) === 3) ph += `<span style="padding:6px">…</span>`;
+    }
+    ph += `<button data-page="${S.page + 1}" ${S.page === pages ? "disabled" : ""}>›</button>`;
+  }
+  qs("#pager").innerHTML = ph;
+  renderFilters(b);
+  sync();
+}
+
+function update(fn) { fn(); S.page = 1; render(); }
+qs("#filters").addEventListener("change", e => {
+  const t = e.target;
+  if (t.name === "loc") update(() => { S.loc = t.value; if (t.value !== "all") App.setLocation(t.value); });
+  else if (t.name === "time") update(() => S.time = t.value);
+  else if (t.dataset.cat) update(() => S.cats = t.checked ? [...S.cats, t.dataset.cat] : S.cats.filter(c => c !== t.dataset.cat));
+  else if (t.dataset.cond) update(() => S.conds = t.checked ? [...S.conds, t.dataset.cond] : S.conds.filter(c => c !== t.dataset.cond));
+  else if (t.id === "pMin" || t.id === "pMax") update(() => { S.min = qs("#pMin").value; S.max = qs("#pMax").value; });
+});
+qs("#sort").onchange = e => update(() => S.sort = e.target.value);
+qs("#pager").onclick = e => { const b = e.target.closest("[data-page]"); if (b && !b.disabled) { S.page = +b.dataset.page; render(); scrollTo({ top: 0 }); } };
+qs("#clear").onclick = e => { e.preventDefault(); update(() => { S.cats = []; S.conds = []; S.min = S.max = S.time = ""; }); };
+qs("#openFilters").onclick = () => qs("#filters").classList.add("open");
+qs("#closeFilters").onclick = () => qs("#filters").classList.remove("open");
+qs("#saveSearch").onclick = () => {
+  if (!Auth.current()) { toast("Log in to save searches"); return; }
+  const saved = Store.get("searches", []);
+  const name = S.q || (S.cats.map(c => catById(c).name).join(", ") || "All items") + (S.loc !== "all" ? " — " + locById(S.loc).label : "");
+  saved.push({ name, url: location.pathname.split("/").pop() + location.search, time: Date.now() });
+  Store.set("searches", saved); toast("Search saved");
+};
+render();
+</script>
+</body>
+</html>

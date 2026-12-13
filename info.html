@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Help — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container"><article class="info" id="info"></article></main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+App.init();
+const prem = Math.round(SITE.buyerPremium * 100) + "%";
+const PAGES = {
+  how: ["How It Works", `
+    <h2>1. Create a free account</h2><p>Sign up with your email or a social account, verify your phone number and add a card to your wallet.</p>
+    <h2>2. Find items</h2><p>Browse thousands of items at your preferred location. Use filters for category, condition, price and closing time. Tap ♡ to watch an item.</p>
+    <h2>3. Bid</h2><p>Enter your <b>maximum</b> bid. We automatically bid for you, only as much as needed to keep you in the lead, up to your max. You'll be notified if you're outbid.</p>
+    <h2>4. Win &amp; pay</h2><p>When the timer hits zero the highest bidder wins. Your card is charged the winning bid plus a ${prem} buyer premium, a ${fmt2(SITE.lotFee)} lot fee and sales tax.</p>
+    <h2>5. Pick up</h2><p>Book a pickup appointment within 7 days. Check in when you arrive and we'll bring your items to your car.</p>`],
+  faq: ["Frequently Asked Questions", `<div class="faq">${[
+    ["Where do your items come from?", "Customer returns, overstock and shelf pulls from major retailers and distributors."],
+    ["Are items new?", "Conditions vary: New, Like New, Open Box, Used or Damaged. Each listing shows its condition and notes."],
+    ["What fees are charged?", `A ${prem} buyer premium, a ${fmt2(SITE.lotFee)} lot fee per item and applicable sales tax.`],
+    ["Do you ship?", "No. All items are local pickup only at the location listed on the item."],
+    ["How long do I have to pick up?", "7 days from the auction close. Items not picked up are forfeited."],
+    ["Can I return an item?", "Yes, eligible items can be returned within 7 days of pickup for a refund. Start a return from your account."],
+    ["Can I cancel a bid?", "Bids are binding and can't be cancelled. Please bid carefully."],
+    ["How does max bidding work?", "You set the most you're willing to pay. We bid in the minimum increments on your behalf until your max is reached."]
+  ].map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div>`],
+  contact: ["Contact Us", `<p>Questions about an item, a bid or a pickup? We're here to help.</p>
+    <p>📧 <a href="mailto:${SITE.email}">${SITE.email}</a><br>📞 ${SITE.phone}</p>
+    <form class="card" id="contactForm" style="margin-top:16px">
+      <div class="row row-2"><div class="field"><label>Name</label><input required id="cName"></div><div class="field"><label>Email</label><input type="email" required id="cEmail"></div></div>
+      <div class="field"><label>Topic</label><select id="cTopic"><option>General question</option><option>Bidding</option><option>Payments</option><option>Pickup</option><option>Returns</option><option>Account</option></select></div>
+      <div class="field"><label>Message</label><textarea required id="cMsg"></textarea></div>
+      <button class="btn btn-primary">Send</button></form>`],
+  locations: ["Locations & Hours", LOCATIONS.map(l => `<div class="card" style="margin-bottom:12px"><h2 style="margin-top:0">${l.label}</h2><p>${l.address}<br>${l.city}, ${l.state} ${l.zip}<br>${l.hours}</p>
+    <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${l.lat},${l.lng}">Directions</a> <a class="btn btn-primary btn-sm" href="search.html?loc=${l.id}">Shop ${l.city}</a></div>`).join("")],
+  accessibility: ["Accessibility", `<p>We want everyone to be able to use ${SITE.name}. Our site supports keyboard navigation, screen readers, dark mode and scalable text.</p><p>If you have trouble using any part of the site or need help at pickup, contact us at <a href="mailto:${SITE.email}">${SITE.email}</a> and we'll assist you.</p>`],
+  careers: ["Careers", `<p>Join our team! We're hiring warehouse associates, listers, photographers and customer service representatives.</p><p>Send your resume to <a href="mailto:${SITE.email}">${SITE.email}</a>.</p>`],
+  estate: ["Estate Sales", `<p>Handling an estate or downsizing? We can catalog, photograph and auction the contents online, reaching thousands of local bidders.</p><p>Contact us for a free consultation.</p>`],
+  sell: ["Sell With Us", `<p>Retailers, liquidators and businesses: move returns and overstock fast. We handle receiving, listing, auction and pickup.</p><p>Email <a href="mailto:${SITE.email}">${SITE.email}</a>.</p>`],
+  terms: ["Terms of Service", `<p><i>Template — have this reviewed by a lawyer before launch.</i></p>
+    <h2>Eligibility</h2><p>You must be 18 or older and provide accurate account information.</p>
+    <h2>Bidding</h2><p>All bids are binding offers to purchase. The highest bid at close wins. We may cancel auctions or bids in case of errors or suspected fraud.</p>
+    <h2>Fees &amp; payment</h2><p>Winning bids are subject to a ${prem} buyer premium, a ${fmt2(SITE.lotFee)} lot fee and sales tax, charged to your stored payment method.</p>
+    <h2>Pickup</h2><p>Items must be collected within 7 days. Uncollected items are forfeited without refund.</p>
+    <h2>Condition &amp; returns</h2><p>Items are sold as described. Eligible items may be returned within 7 days of pickup.</p>
+    <h2>Liability</h2><p>Our liability is limited to the amount paid for the item.</p>`],
+  privacy: ["Privacy Policy", `<p><i>Template — have this reviewed by a lawyer before launch.</i></p>
+    <p>We collect the information you provide (name, email, phone, address, payment details through our payment processor) and usage data to run auctions, process payments and communicate with you.</p>
+    <p>We don't sell your personal information. You can update your info or delete your account at any time from your account settings.</p>`],
+  app: ["Mobile App Policy", `<p>Our mobile experience is subject to the same Terms of Service and Privacy Policy. Push notifications can be turned off at any time in your device settings.</p>`]
+};
+function render() {
+  const [t, body] = PAGES[location.hash.slice(1)] || PAGES.how;
+  document.title = t + " — NJBids";
+  qs("#info").innerHTML = `<h1>${t}</h1>${body}`;
+  const f = qs("#contactForm");
+  if (f) {
+    const u = Auth.current(); if (u) { qs("#cName").value = u.firstName + " " + u.lastName; qs("#cEmail").value = u.email; }
+    f.onsubmit = e => { e.preventDefault(); const t = Store.get("tickets", []); t.push({ email: qs("#cEmail").value, topic: qs("#cTopic").value, msg: qs("#cMsg").value, time: Date.now() }); Store.set("tickets", t); f.reset(); toast("Thanks! We'll reply soon."); };
+  }
+  scrollTo({ top: 0 });
+}
+addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>

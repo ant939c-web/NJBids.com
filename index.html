@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NJBids — Online Auctions in New Jersey</title>
+  <meta name="description" content="Bid on thousands of name-brand items daily. Win, schedule pickup, and save. Local online auctions in New Jersey.">
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container">
+  <section class="hero">
+    <div class="hero-text">
+      <h1>Shop and Save at NJBids</h1>
+      <p>Discover thousands of products from top retailers. Our online auctions put you in control, letting you choose the price you want to pay. Sign up and start bidding today!</p>
+      <div id="heroCta"></div>
+    </div>
+    <div class="hero-collage" id="collage"></div>
+  </section>
+
+  <div class="section-title">What to expect</div>
+  <section class="features">
+    <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M14 4l6 6M12 6l6 6M9 9l6 6M4 20l7-7M13 3l8 8-3 3-8-8z"/></svg><h3>Bid &amp; Win</h3><p>Bid on thousands of name-brand items listed daily.</p></div>
+    <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h2M12 14h2M16 14h0M8 17h2M12 17h2"/></svg><h3>Schedule &amp; Pay</h3><p>After you win, schedule a pickup for your items within seven days.</p></div>
+    <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5 16V11l2-5h10l2 5v5H5zM3 11h18M7 19v-3M17 19v-3"/><circle cx="8" cy="13.5" r="1"/><circle cx="16" cy="13.5" r="1"/></svg><h3>Curbside Pick Up</h3><p>Head to our warehouse and we'll bring your items right to your vehicle.</p></div>
+    <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M9 3v4M15 3v4M9 13l2 2 4-4"/></svg><h3>7 Day Returns</h3><p>No hassle returns. If you're unhappy with an item, bring it back for a full refund within seven days.</p></div>
+  </section>
+
+  <div class="section-title">Daily auctions</div>
+  <section class="location-banner">
+    <div class="trees">🌳🌲🌳🌲🌳</div>
+    <div class="location-card" id="locCard"></div>
+  </section>
+
+  <div class="section-title">Our reviews</div>
+  <!-- Replace these with real customer reviews (e.g. from your Google Business profile). -->
+  <section class="reviews" id="reviews"></section>
+
+  <div class="section-title">Benefits of NJBids</div>
+  <section class="features three">
+    <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="6" width="18" height="12" rx="1"/><circle cx="12" cy="12" r="3"/><path d="M6 9v0M18 15v0"/></svg><h3>Don't pay retail</h3><p>Win items you love and pay a fraction of retail price.</p></div>
+    <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="4" y="9" width="16" height="11" rx="2"/><path d="M9 9V6a3 3 0 0 1 6 0v3M9 14l2 2 4-4"/></svg><h3>Shop local, pick up the next day</h3><p>Shopping local means you can pick up as soon as the next day.</p></div>
+    <div class="feature"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/><path d="M9 11c1 1 2 1.5 3 1.5s2-.5 3-1.5"/></svg><h3>Environmental impact</h3><p>Give good quality items a second chance after they've been returned.</p></div>
+  </section>
+
+  <div class="section-title">Learn how it works</div>
+  <section class="stories">
+    <div class="story-hero">
+      <h2>“Great finds at<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;a fraction of retail”</h2>
+      <p>Customer returns, overstock and shelf pulls from major retailers — inspected, listed and auctioned every day, right here in New Jersey.</p>
+      <a class="btn btn-primary" href="search.html">Start Bidding</a>
+    </div>
+    <div class="story-videos" id="videos"></div>
+  </section>
+</main>
+
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+App.init();
+const user = Auth.current();
+qs("#heroCta").innerHTML = user
+  ? `<a class="btn btn-primary" href="search.html">Browse Auctions</a> <a class="btn btn-ghost" href="account.html#active">My Auctions</a>`
+  : `<a class="btn btn-primary" href="signup.html">Create Account</a> <a class="btn btn-ghost" href="login.html">Login</a>`;
+
+const tiles = [["🍳","#e8e2d8"],["📷","#3c3c3c"],["🪴","#5a5040"],["⚾","#b08a5e"],["👜","#6b5b4a"],["🖌️","#c8a77c"],["🥣","#7a6a5e"],["🛟","#3aa6d0"]];
+qs("#collage").innerHTML = tiles.map(([e, c]) => `<div style="background:${c}">${e}</div>`).join("");
+
+function renderLoc() {
+  const loc = locById(App.location());
+  const count = ITEMS.filter(i => i.location === loc.id).length;
+  qs("#locCard").innerHTML = `<small>Daily Auctions at</small><h2>${loc.city}</h2>
+    <p>${loc.address}<br>${loc.city}, ${loc.state} ${loc.zip}</p>
+    <p><b>${count.toLocaleString()} items</b></p>
+    <a class="btn btn-primary" href="search.html?loc=${loc.id}">Explore ${loc.city}</a>`;
+}
+renderLoc();
+
+const REVIEWS = [
+  { place: "Cherry Hill, NJ", text: "Easy bidding, fair prices and pickup took just a few minutes. I'll definitely be back for more.", who: "Customer", days: 12 },
+  { place: "Trenton, NJ", text: "Found a great deal on a TV. The app made it simple to keep track of my bids.", who: "Customer", days: 20 },
+  { place: "Edison, NJ", text: "Friendly staff and items were exactly as described. Curbside pickup is super convenient.", who: "Customer", days: 31 }
+];
+qs("#reviews").innerHTML = REVIEWS.map(r => `<div class="review"><div class="avatar">★</div><div>
+  <h4>${r.place}</h4><blockquote>${r.text}</blockquote><div class="who">- ${r.who}</div>
+  <div class="stars">★★★★★<span class="ago">${r.days} days ago</span></div></div></div>`).join("");
+
+const VIDEOS = [
+  { t: "How to bid: placing your first bid and setting a max bid", e: "🔨", c: "#c0392b", body: "1. Create a free account.<br>2. Search or browse items near you.<br>3. Enter your maximum bid — we bid for you automatically, only as much as needed to keep you in the lead.<br>4. Watch the timer: when the auction closes, the highest bidder wins." },
+  { t: "After you win: paying and scheduling your pickup", e: "📅", c: "#2c7a4b", body: "Won items are charged to the card in your wallet. Then pick a pickup appointment within 7 days from <b>Pick Ups</b> in your account." },
+  { t: "Curbside pickup and our 7-day return policy", e: "🚗", c: "#2d5d9a", body: "Arrive at your appointment time and check in. Our team brings items to your vehicle. Not happy? Bring the item back within 7 days for a refund." }
+];
+qs("#videos").innerHTML = VIDEOS.map((v, i) => `<div class="video" data-v="${i}"><div class="thumb"><div style="background:${v.c}">${v.e}</div></div><p>${v.t}</p></div>`).join("");
+qsa(".video").forEach(el => el.onclick = () => {
+  const v = VIDEOS[el.dataset.v];
+  const m = document.createElement("div"); m.className = "modal-bg";
+  m.innerHTML = `<div class="modal"><button class="close">×</button><h2 style="margin-top:0">${v.t}</h2><p>${v.body}</p></div>`;
+  m.onclick = e => { if (e.target === m || e.target.classList.contains("close")) m.remove(); };
+  document.body.appendChild(m);
+});
+</script>
+</body>
+</html>

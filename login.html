@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log In — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main class="container">
+  <div class="auth-grid">
+    <section class="card">
+      <h1>LOGIN</h1>
+      <div id="socials"></div>
+      <div class="divider">OR</div>
+      <form id="loginForm" novalidate>
+        <div class="field"><label for="email">Email address</label><input id="email" type="email" placeholder="Enter your email address" autocomplete="email" required></div>
+        <div class="field"><label for="pw">Password</label>
+          <div class="pw-wrap"><input id="pw" type="password" placeholder="Enter your password" autocomplete="current-password" required><button type="button" data-eye="pw" aria-label="Show password">👁</button></div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 18px">
+          <label class="check"><input id="keep" type="checkbox" checked> Keep me logged in</label>
+          <a href="#" id="forgot" style="font-weight:600;text-decoration:none">Forgot Password?</a>
+        </div>
+        <div class="err" id="err"></div>
+        <button class="btn btn-primary btn-block btn-lg">Login</button>
+      </form>
+    </section>
+    <section class="card newbox">
+      <h2>New to NJBids?</h2>
+      <div>Sign up for a free account in no time</div>
+      <div class="circle"><svg width="54" height="54" viewBox="0 0 24 24" fill="currentColor"><circle cx="10" cy="8" r="4"/><path d="M2 21c0-4 3.5-7 8-7s8 3 8 7z"/><path d="M19 7v6M16 10h6" stroke="currentColor" stroke-width="2"/></svg></div>
+      <a class="btn btn-outline" href="signup.html">Create an Account</a>
+    </section>
+  </div>
+</main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script src="assets/js/auth-ui.js"></script>
+<script>
+App.init();
+const next = param("next") || "index.html";
+if (Auth.current()) location.replace(next);
+qs("#socials").innerHTML = socialButtons();
+bindSocial(() => location.href = next);
+bindEyes();
+qs("#loginForm").onsubmit = async e => {
+  e.preventDefault();
+  const email = qs("#email").value, pw = qs("#pw").value;
+  if (!email || !pw) { qs("#err").textContent = "Please enter your email and password."; return; }
+  try { await Auth.login(email, pw, qs("#keep").checked); location.href = next; }
+  catch (er) { qs("#err").textContent = er.message; }
+};
+qs("#forgot").onclick = e => {
+  e.preventDefault();
+  const email = qs("#email").value || prompt("Enter your account email:");
+  if (email) toast("If an account exists for " + email + ", a reset link has been sent.");
+};
+</script>
+</body>
+</html>

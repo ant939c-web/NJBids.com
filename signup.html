@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Create Account — NJBids</title>
+  <link rel="icon" href="assets/img/logo.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<main>
+  <section class="stepper-wrap">
+    <h1>Welcome to NJBids</h1>
+    <div class="stepper" id="stepper"></div>
+  </section>
+
+  <div class="container">
+    <!-- Step 1 -->
+    <section class="card signup-card" data-step="1">
+      <h2>Setup</h2>
+      <div id="socials"></div>
+      <div class="divider">OR</div>
+      <form id="f1" novalidate>
+        <div class="field"><label>First Name *</label><input id="firstName" type="text" placeholder="ex. John" autocomplete="given-name"></div>
+        <div class="field"><label>Last Name *</label><input id="lastName" type="text" placeholder="ex. Smith" autocomplete="family-name"></div>
+        <div class="field"><label>Birthday</label><input id="birthday" type="date"></div>
+        <div class="field"><label>Preferred Shopping Location *</label><select id="location"><option value="">Select a location</option></select></div>
+        <div class="field"><label>Email *</label><input id="email" type="email" placeholder="ex. username@email.com" autocomplete="email"></div>
+        <div class="field"><label>Confirm Email *</label><input id="email2" type="email" placeholder="Re-enter email"></div>
+        <div class="field"><label>Password *</label><div class="pw-wrap"><input id="pw" type="password" placeholder="Enter Password" autocomplete="new-password"><button type="button" data-eye="pw" aria-label="Show password">👁</button></div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">At least 8 characters, including a number and a letter.</div></div>
+        <div class="field"><label>Confirm Password *</label><div class="pw-wrap"><input id="pw2" type="password" placeholder="Re-enter password"><button type="button" data-eye="pw2" aria-label="Show password">👁</button></div></div>
+        <div class="err" id="err1"></div>
+        <button class="btn btn-primary btn-block" style="text-transform:none;font-size:15px">Continue</button>
+        <p style="text-align:center;margin:12px 0 0">Already a customer? <a href="login.html" style="font-weight:700">Log In</a></p>
+      </form>
+    </section>
+
+    <!-- Step 2 -->
+    <section class="card signup-card hidden" data-step="2">
+      <h2>Verifications</h2>
+      <p style="font-size:14px">We'll text you a 6-digit code to verify your phone number. This keeps the auctions fair and your account secure.</p>
+      <form id="f2" novalidate>
+        <div class="field"><label>Mobile Phone *</label><input id="phone" type="tel" placeholder="(555) 555-5555" autocomplete="tel"></div>
+        <button type="button" class="btn btn-outline btn-block" id="sendCode" style="margin-bottom:14px">Send Code</button>
+        <div class="field hidden" id="codeField"><label>Verification Code *</label><input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code">
+          <div style="font-size:11px;color:var(--muted);margin-top:4px" id="codeHint"></div></div>
+        <div class="err" id="err2"></div>
+        <button class="btn btn-primary btn-block" style="text-transform:none;font-size:15px">Continue</button>
+        <button type="button" class="btn btn-block" data-back style="text-transform:none;background:none;color:var(--muted)">Back</button>
+      </form>
+    </section>
+
+    <!-- Step 3 -->
+    <section class="card signup-card hidden" data-step="3">
+      <h2>Terms</h2>
+      <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:12px;font-size:13px;margin-bottom:14px">
+        <p><b>Bidding is binding.</b> Every bid you place is a commitment to buy the item if you win.</p>
+        <p><b>Fees.</b> A <span id="prem"></span> buyer premium, a per-item lot fee and applicable sales tax are added to the winning bid.</p>
+        <p><b>Payment.</b> Winning items are charged to the card in your wallet when the auction closes.</p>
+        <p><b>Pickup.</b> Items must be picked up within 7 days of winning. Items not picked up may be forfeited without refund.</p>
+        <p><b>Condition.</b> Items are sold as described. Please read each listing's condition notes.</p>
+        <p><b>Returns.</b> Eligible items may be returned within 7 days of pickup for a refund.</p>
+        <p>See the full <a href="info.html#terms" target="_blank">Terms of Service</a> and <a href="info.html#privacy" target="_blank">Privacy Policy</a>.</p>
+      </div>
+      <form id="f3" novalidate>
+        <label class="check" style="margin-bottom:10px"><input type="checkbox" id="agree"> I agree to the Terms of Service and Privacy Policy *</label>
+        <label class="check" style="margin-bottom:16px"><input type="checkbox" id="news" checked> Email me deals and auction updates</label>
+        <div class="err" id="err3"></div>
+        <button class="btn btn-primary btn-block" style="text-transform:none;font-size:15px">Create Account</button>
+        <button type="button" class="btn btn-block" data-back style="text-transform:none;background:none;color:var(--muted)">Back</button>
+      </form>
+    </section>
+  </div>
+</main>
+<script src="assets/js/data.js"></script>
+<script src="assets/js/app.js"></script>
+<script src="assets/js/auth-ui.js"></script>
+<script>
+App.init({ minimal: true });
+if (Auth.current()) location.replace("account.html#profile");
+qs("#socials").innerHTML = socialButtons();
+bindSocial(() => location.href = "account.html#profile");
+bindEyes();
+qs("#prem").textContent = Math.round(SITE.buyerPremium * 100) + "%";
+qs("#location").insertAdjacentHTML("beforeend", LOCATIONS.map(l => `<option value="${l.id}">${l.label}</option>`).join(""));
+
+let step = 1; const data = {};
+function show(n) {
+  step = n;
+  qsa("[data-step]").forEach(s => s.classList.toggle("hidden", +s.dataset.step !== n));
+  const names = ["Setup", "Verifications", "Terms"];
+  qs("#stepper").innerHTML = names.map((nm, i) =>
+    (i ? '<div class="step-line"></div>' : "") +
+    `<div class="step ${i + 1 === n ? "active" : i + 1 < n ? "done" : ""}"><div class="num">${i + 1 < n ? "✓" : i + 1}</div>${nm}</div>`).join("");
+  scrollTo({ top: 0 });
+}
+show(1);
+qsa("[data-back]").forEach(b => b.onclick = () => show(step - 1));
+
+qs("#f1").onsubmit = e => {
+  e.preventDefault();
+  const v = id => qs("#" + id).value.trim();
+  const err = m => qs("#err1").textContent = m;
+  if (!v("firstName") || !v("lastName")) return err("Please enter your first and last name.");
+  if (!v("location")) return err("Please select a preferred shopping location.");
+  if (!/^\S+@\S+\.\S+$/.test(v("email"))) return err("Please enter a valid email.");
+  if (v("email").toLowerCase() !== v("email2").toLowerCase()) return err("Emails do not match.");
+  if (Auth.users()[v("email").toLowerCase()]) return err("An account with this email already exists. Please log in.");
+  const pw = qs("#pw").value;
+  if (pw.length < 8 || !/\d/.test(pw) || !/[a-z]/i.test(pw)) return err("Password must be 8+ characters with a letter and a number.");
+  if (pw !== qs("#pw2").value) return err("Passwords do not match.");
+  if (v("birthday")) {
+    const age = (Date.now() - new Date(v("birthday"))) / 31557600000;
+    if (age < 18) return err("You must be at least 18 years old to bid.");
+  }
+  err("");
+  Object.assign(data, { firstName: v("firstName"), lastName: v("lastName"), birthday: v("birthday"), location: v("location"), email: v("email"), password: pw });
+  show(2);
+};
+
+let sentCode = null;
+qs("#sendCode").onclick = () => {
+  const digits = qs("#phone").value.replace(/\D/g, "");
+  if (digits.length < 10) { qs("#err2").textContent = "Please enter a valid 10-digit phone number."; return; }
+  qs("#err2").textContent = "";
+  // Demo: in production, send this code via an SMS provider (e.g. Twilio) from your server.
+  sentCode = String(Math.floor(100000 + Math.random() * 900000));
+  qs("#codeField").classList.remove("hidden");
+  qs("#codeHint").textContent = "Demo mode — your code is " + sentCode;
+  qs("#sendCode").textContent = "Resend Code";
+  toast("Code sent to " + qs("#phone").value);
+};
+qs("#f2").onsubmit = e => {
+  e.preventDefault();
+  if (!sentCode) { qs("#err2").textContent = "Please request a verification code."; return; }
+  if (qs("#code").value.trim() !== sentCode) { qs("#err2").textContent = "That code is incorrect."; return; }
+  data.phone = qs("#phone").value; show(3);
+};
+qs("#f3").onsubmit = async e => {
+  e.preventDefault();
+  if (!qs("#agree").checked) { qs("#err3").textContent = "You must agree to the terms to continue."; return; }
+  try {
+    await Auth.register(data);
+    await Auth.login(data.email, data.password, true);
+    Auth.update({ verified: true, prefs: { outbid: true, won: true, newsletter: qs("#news").checked, sms: false } });
+    App.setLocation(data.location);
+    location.href = "account.html#profile";
+  } catch (er) { qs("#err3").textContent = er.message; }
+};
+</script>
+</body>
+</html>
