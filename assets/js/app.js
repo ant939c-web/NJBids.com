@@ -439,6 +439,15 @@ function itemTags(it) {
 function starsHTML(r) { const n = Math.round(r); return `<span class="g-stars">${"★".repeat(n)}<span class="off">${"★".repeat(5 - n)}</span></span>`; }
 
 // Auction card. mode: "live" (default) | "won" | "lost"
+const STATUS_INFO = {
+  winning: ["Yay! You're winning.", "<b>WINNING:</b> This is exciting. Keep an eye out until the end to ensure you take home this item!"],
+  outbid: ["Oh no, you've been outbid.", "<b>OUTBID:</b> Another bidder has a higher maximum bid. Raise your bid to get back in the lead!"],
+  won: ["Congratulations, you won!", "<b>WON:</b> Schedule your pickup within " + SITE.pickupDays + " days so you don't lose this item."],
+  lost: ["Sorry, you didn't win this one.", "<b>LOST:</b> Don't worry — thousands of new auctions are listed every day."]
+};
+function bidderCount(it) { return it.bids ? Math.max(1, Math.min(it.bids, Math.round(it.bids * (0.5 + (it.id % 6) / 10)))) : 0; }
+function watcherCount(it) { return (it.id * 31) % 37 + it.bids * 2 + (Watch.has(it.id) ? 1 : 0); }
+let SHOW_INFO = null; // card id whose status message opens after the next render
 function itemCard(raw, mode = "live", extra = {}) {
   const it = Bids.state(raw);
   const cat = catById(it.category) || {};
@@ -446,28 +455,47 @@ function itemCard(raw, mode = "live", extra = {}) {
   const on = Watch.has(it.id);
   const u = Auth.current();
   const ended = it.endsAt <= Date.now();
-  const leading = u && it.leader === u.email;
-  const status = mode === "won" ? '<div class="ac-status won">WON</div>' : mode === "lost" ? '<div class="ac-status lost">LOST</div>'
-    : leading && !ended ? '<div class="ac-status winning">WINNING</div>' : (u && it.leader === "other" && U.get("mybids", []).includes(it.id) && !ended ? '<div class="ac-status outbid">OUTBID</div>' : "");
+  const st = mode === "won" ? "won" : mode === "lost" ? "lost"
+    : !u || ended ? "" : it.leader === u.email ? "winning" : (it.leader === "other" && U.get("mybids", []).includes(it.id) ? "outbid" : "");
+  const actions = `<div class="ac-actions"><button type="button" class="${on ? "on" : ""}" data-watch="${it.id}" aria-label="Watchlist">${on ? "♥" : "♡"}</button><button type="button" data-share="${it.id}" aria-label="Share">⤴</button></div>`;
+  const status = st ? `<div class="ac-status ${st}"><button type="button" data-info title="What does this mean?">${st.toUpperCase()}</button>${actions}</div>` : "";
+  const info = st ? `<div class="ac-info"><h4>${STATUS_INFO[st][0]}</h4><p>${STATUS_INFO[st][1]}</p><button type="button" data-info>Dismiss</button></div>` : "";
   const days = Math.max(0, Math.floor((Date.now() - it.endsAt) / DAY));
-  const foot = mode === "won" ? `<a class="ac-foot-full ${extra.footClass || ""}" href="${extra.footLink || "account.html#pickups"}">${extra.foot || "PICK UP"}</a>`
-    : mode === "lost" || ended ? `<a class="ac-foot-full explore" href="search.html?cat=${it.category}">EXPLORE</a>`
-    : `<div class="ac-foot"><span>min bid ${fmt(Bids.minBid(it))}</span><button type="button" data-bid="${it.id}">PLACE BID</button></div>`;
-  return `<article class="ac-card">
+  const prem = Math.round(SITE.buyerPremium * 100) + "%";
+  const boxes = `<div class="ac-boxes">
+      <div><small>${ended ? "ENDED" : "TIME LEFT"}</small><b ${ended ? "" : `class="timer" data-ends="${it.endsAt}"`}>${ended ? (days ? days + " days" : "Today") : timeLeft(it.endsAt)}</b></div>
+      <div><small>${ended ? "FINAL PRICE" : "CURRENT PRICE"}</small><b>${fmt(it.bid)}</b></div>
+    </div>`;
+  let body;
+  if (st === "winning" || st === "outbid") {
+    const min = Bids.minBid(it);
+    body = `${boxes}
+    <div class="ac-meta"><div><b>BIDDERS</b>${bidderCount(it)}</div><div><b>BIDS</b>${it.bids}</div><div><b>WATCHERS</b>${watcherCount(it)}</div></div>
+    <div class="ac-meta two"><div><b>EST. RETAIL</b>${fmt2(it.retail)}</div><div><b>BUYER'S PREM.</b>${prem}</div></div>
+    <form class="ac-raise" data-raise="${it.id}">
+      <label><small>Minimum bid</small><span><i>$</i><input type="number" inputmode="numeric" min="${min}" step="1" placeholder="${min}" aria-label="Your maximum bid"></span></label>
+      <button>${st === "winning" ? "RAISE BID" : "BID AGAIN"}</button>
+    </form>`;
+  } else {
+    const foot = mode === "won" ? `<a class="ac-foot-full ${extra.footClass || ""}" href="${extra.footLink || "account.html#pickups"}">${extra.foot || "PICK UP"}</a>`
+      : mode === "lost" || ended ? `<a class="ac-foot-full explore" href="search.html?cat=${it.category}">EXPLORE</a>`
+      : `<div class="ac-foot"><span>min bid ${fmt(Bids.minBid(it))}</span><button type="button" data-bid="${it.id}">PLACE BID</button></div>`;
+    body = `${boxes}
+    <div class="ac-meta"><div><b>EST. RETAIL</b>${fmt2(it.retail)}</div><div><b>BIDS</b>${it.bids}</div><div><b>BUYER'S PREM.</b>${prem}</div></div>
+    <div class="ac-loc">${I.pin}${loc.city || ""}</div>
+    <div class="ac-cond">${starsHTML(it.rating)}<div class="ac-tags">${itemTags(it).map(t => `<span>${t}</span>`).join("")}</div></div>
+    ${foot}`;
+  }
+  const open = SHOW_INFO === it.id ? " info-open" : "";
+  return `<article class="ac-card ${st ? "st-" + st : ""}${open}" data-card="${it.id}">
     <a class="ac-title" href="item.html?id=${it.id}" title="${esc(it.title)}">${esc(it.title)}</a>
     ${status}
     <div class="ac-img" style="--bg:${cat.bg || "#eee"}">
-      <div class="ac-actions"><button type="button" class="${on ? "on" : ""}" data-watch="${it.id}" aria-label="Watchlist">${on ? "♥" : "♡"}</button><button type="button" data-share="${it.id}" aria-label="Share">⤴</button></div>
+      ${st ? "" : actions}
       <a href="item.html?id=${it.id}" class="ac-pic">${itemImg(it)}</a>
+      ${info}
     </div>
-    <div class="ac-boxes">
-      <div><small>${ended ? "ENDED" : "TIME LEFT"}</small><b ${ended ? "" : `class="timer" data-ends="${it.endsAt}"`}>${ended ? (days ? days + " days" : "Today") : timeLeft(it.endsAt)}</b></div>
-      <div><small>${ended ? "FINAL PRICE" : "CURRENT PRICE"}</small><b>${fmt(it.bid)}</b></div>
-    </div>
-    <div class="ac-meta"><div><b>EST. RETAIL</b>${fmt2(it.retail)}</div><div><b>BIDS</b>${it.bids}</div><div><b>BUYER'S PREM.</b>${Math.round(SITE.buyerPremium * 100)}%</div></div>
-    <div class="ac-loc">${I.pin}${loc.city || ""}</div>
-    <div class="ac-cond">${starsHTML(it.rating)}<div class="ac-tags">${itemTags(it).map(t => `<span>${t}</span>`).join("")}</div></div>
-    ${foot}
+    ${body}
   </article>`;
 }
 
@@ -500,7 +528,7 @@ function openBidModal(id) {
       const r = Bids.place(raw, +qs("#mAmt", m).value);
       m.remove();
       toast(r.outbid ? `Another bidder has a higher max. Current price: ${fmt(r.bid)}` : "Bid placed — you're winning!", r.outbid ? "error" : "");
-      refreshPage();
+      SHOW_INFO = id; refreshPage(); SHOW_INFO = null;
     } catch (er) { toast(er.message, "error"); }
   };
 }
@@ -526,6 +554,8 @@ document.addEventListener("click", e => {
     toast(on ? "Added to watchlist" : "Removed from watchlist");
     if (location.hash === "#watchlist") refreshPage();
   }
+  const inf = e.target.closest("[data-info]");
+  if (inf) { e.preventDefault(); inf.closest(".ac-card").classList.toggle("info-open"); return; }
   const b = e.target.closest("[data-bid]");
   if (b) { e.preventDefault(); openBidModal(+b.dataset.bid); }
   const sh = e.target.closest("[data-share]");
@@ -535,6 +565,20 @@ document.addEventListener("click", e => {
     if (navigator.share) navigator.share({ url }).catch(() => {});
     else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => toast("Link copied"));
   }
+});
+
+document.addEventListener("submit", e => {
+  const f = e.target.closest("[data-raise]"); if (!f) return;
+  e.preventDefault();
+  const id = +f.dataset.raise, raw = ITEMS.find(i => i.id === id), inp = qs("input", f);
+  if (!raw) return;
+  const chk = Bids.canBid(); if (!chk.ok) { openBidModal(id); return; }
+  const amt = inp.value === "" ? +inp.placeholder : +inp.value;
+  try {
+    const r = Bids.place(raw, amt);
+    toast(r.outbid ? `Another bidder has a higher max. Current price: ${fmt(r.bid)}` : "Bid placed — you're winning!", r.outbid ? "error" : "");
+    SHOW_INFO = id; refreshPage(); SHOW_INFO = null;
+  } catch (er) { toast(er.message, "error"); }
 });
 
 /* ---------------- Icons ---------------- */
@@ -554,6 +598,13 @@ const I = {
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   store: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 9l1.5-5h13L20 9M4 9v11h16V9M4 9h16M9 20v-6h6v6"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20s-7.5-4.6-9-9.3C1.9 7.2 4.2 4 7.5 4c2 0 3.5 1.1 4.5 2.6C13 5.1 14.5 4 16.5 4 19.8 4 22.1 7.2 21 10.7 19.5 15.4 12 20 12 20z"/></svg>',
+  filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M7 12h10M10 18h4"/></svg>',
+  browse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7M17.5 14v7"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  auto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>',
   menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
 };
 const SOCIAL_SVG = {
@@ -585,7 +636,8 @@ function roleLinks() {
 function accountNavHTML(activeKey) {
   return `<ul class="acct-nav">${roleLinks()}${ACCOUNT_NAV.map(n => {
     const href = n.href || `account.html#${n.key}`;
-    const badge = n.key === "fees" && Fees.due().length ? `<span class="nbadge">${Fees.due().length}</span>` : "";
+    const cnt = n.key === "fees" ? Fees.due().length : n.key === "pickups" ? Orders.list().filter(w => w.status === "awaiting").length : 0;
+    const badge = cnt ? `<span class="nbadge">${cnt}</span>` : "";
     let h = `<li><a href="${href}" class="${!n.subs && n.key === activeKey ? "active" : ""}">${I[n.icon]}${n.label}${badge}</a></li>`;
     if (n.subs) h += n.subs.map(([k, l]) => `<li class="sub"><a href="account.html#${k}" class="${k === activeKey ? "active" : ""}">${l}${k === "rewards" ? ' <span class="badge-soon">Coming soon</span>' : ""}</a></li>`).join("");
     return h;
@@ -637,15 +689,16 @@ const App = {
       </form>
       <div class="header-actions">
         ${u ? `<a class="hdr-link hide-sm" href="search.html?sort=ending">${I.spot}Spotlight</a>` : ""}
-        <div class="loc-wrap">
+        <button class="hdr-link show-sm" id="searchBtn" aria-label="Search"><span class="ico">${I.search}</span></button>
+        <div class="loc-wrap hide-sm">
           <button class="hdr-link" id="locBtn" aria-haspopup="true"><span>${I.pin}<span class="caret">▼</span></span><span>${loc.label}</span></button>
           <div class="loc-menu hidden" id="locMenu">${LOCATIONS.map(l => `<button data-loc="${l.id}" class="${l.id === loc.id ? "active" : ""}">${l.label}</button>`).join("")}</div>
         </div>
-        ${u ? `<a class="hdr-link hide-sm" href="account.html#pickups"><span class="ico">${I.cart}${pick ? `<i class="hbadge">${pick}</i>` : ""}</span>Pick Ups</a>
-              <div class="notif-wrap"><button class="hdr-link" id="notifBtn" aria-label="Notifications"><span class="ico">${I.bell}${unread ? `<i class="hbadge">${unread > 99 ? "99+" : unread}</i>` : ""}</span><span class="hide-sm">Notifications</span></button>
+        ${u ? `<a class="hdr-link" href="account.html#pickups" aria-label="Pick Ups"><span class="ico">${I.cart}${pick ? `<i class="hbadge">${pick}</i>` : ""}</span><span class="hide-sm">Pick Ups</span></a>
+              <div class="notif-wrap"><button class="hdr-link" id="notifBtn" aria-label="Notifications"><span class="ico">${I.bell}${unread ? `<i class="hbadge">${unread > 99 ? "+99" : unread}</i>` : ""}</span><span class="hide-sm">Notifications</span></button>
               <div class="notif-panel hidden" id="notifPanel"></div></div>`
             : `<a class="btn btn-outline btn-sm hide-sm" href="login.html" style="font-size:13px">Log In / Sign Up</a>`}
-        <button class="hdr-link" id="menuBtn" aria-label="Open menu"><span class="ico">${I.menu}${fees ? `<i class="hbadge">${fees}</i>` : ""}</span><span>Menu</span></button>
+        <button class="hdr-link" id="menuBtn" aria-label="Open menu"><span class="ico">${I.menu}${fees ? `<i class="hbadge">${fees}</i>` : ""}</span><span class="hide-sm">Menu</span></button>
       </div>
     </div></header>`;
   },
@@ -665,13 +718,19 @@ const App = {
     <aside class="drawer" id="drawer" aria-label="Menu">
       <div class="drawer-top">
         <div class="theme-toggle" role="group" aria-label="Theme">
-          <button data-theme="light" class="${p === "light" ? "active" : ""}" title="Light">☀</button>
-          <button data-theme="system" class="${p === "system" ? "active" : ""}" title="System">⚙</button>
-          <button data-theme="dark" class="${p === "dark" ? "active" : ""}" title="Dark">☾</button>
+          <button data-theme="system" class="${p === "system" ? "active" : ""}" title="Match my device" aria-label="Match my device">${I.auto}</button>
+          <button data-theme="light" class="${p === "light" ? "active" : ""}" title="Light" aria-label="Light">${I.sun}</button>
+          <button data-theme="dark" class="${p === "dark" ? "active" : ""}" title="Dark" aria-label="Dark">${I.moon}</button>
         </div>
         <button class="drawer-close" id="drawerClose" aria-label="Close menu">×</button>
       </div>
-      <div class="drawer-body">${body}</div>
+      <div class="drawer-body">
+        <a class="btn btn-primary btn-block drawer-explore" href="search.html">Explore</a>
+        <details class="drawer-loc">
+          <summary>${I.pin}<span><b>Shopping Location</b><small>${locById(this.location()).label}</small></span><i class="chev"></i></summary>
+          <div>${LOCATIONS.map(l => `<button data-loc="${l.id}" class="${l.id === this.location() ? "active" : ""}">${l.label}</button>`).join("")}</div>
+        </details>
+        ${body}</div>
     </aside>`;
   },
 
@@ -697,8 +756,14 @@ const App = {
         <div class="copy">© Copyright ${new Date().getFullYear()} <a href="index.html">${SITE.domain}</a></div>
       </div></div>
     </footer>
+    <nav class="tabbar" aria-label="Quick links">
+      <a href="search.html?sort=ending">${I.spot}<span>Spotlight</span></a>
+      <a href="account.html#watchlist">${I.heart}<span>Watchlist</span></a>
+      <a href="account.html#outbid">${I.gavel}<span>Outbid</span></a>
+      ${qs("#filters") ? `<a href="#" data-open-filters>${I.filter}<span>Filter</span></a>` : `<a href="search.html">${I.browse}<span>Browse</span></a>`}
+    </nav>
     <button class="help-btn" data-help>Help</button>
-    <button class="to-top" id="toTop" aria-label="Back to top">▲</button>`;
+    <button class="to-top" id="toTop" aria-label="Back to top"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 15l7-7 7 7"/></svg></button>`;
   },
 
   helpPanel() {
@@ -746,6 +811,17 @@ const App = {
       qsa(".theme-toggle button").forEach(b => b.onclick = () => Theme.set(b.dataset.theme));
       document.addEventListener("keydown", e => { if (e.key === "Escape") closeD(); });
     }
+    const sb = qs("#searchBtn");
+    if (sb) sb.onclick = () => { const h = qs(".site-header"); h.classList.toggle("search-open"); if (h.classList.contains("search-open")) qs(".search-bar input").focus(); };
+    document.addEventListener("click", e => {
+      if (e.target.closest("[data-open-filters]")) { e.preventDefault(); const f = qs("#filters"); if (f) f.classList.add("open"); }
+    });
+    qsa(".drawer-loc [data-loc]").forEach(b => b.onclick = () => {
+      this.setLocation(b.dataset.loc);
+      const url = new URL(location.href);
+      if (url.pathname.endsWith("search.html")) url.searchParams.set("loc", b.dataset.loc);
+      location.href = url.toString();
+    });
     const locBtn = qs("#locBtn");
     if (locBtn) {
       locBtn.onclick = e => { e.stopPropagation(); qs("#locMenu").classList.toggle("hidden"); };
